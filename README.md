@@ -12,6 +12,28 @@ compact window. `/blizzcord stock on` brings the normal chat back at any time.
 
 **Status:** early release. Expect rough edges.
 
+## Screenshots
+*These are illustrations drawn from the addon's own code, with made-up characters and chat. They are not
+captures from the game, so fonts and spacing can differ slightly.*
+
+<img src=".previews/1-chat.png" width="590" alt="Guild chat with the channel list">
+
+**Several channels in one view**
+
+<img src=".previews/2-combined.png" width="590" alt="Guild and Raid shown together">
+
+**Members and recent speakers**
+
+<img src=".previews/3-members.png" width="740" alt="The recent speakers drawer beside General chat">
+
+**Themes**
+
+<img src=".previews/4-themes.png" width="900" alt="The Dark, Glass, Midnight and Ember themes">
+
+**Settings** (Glass theme)
+
+<img src=".previews/5-settings.png" width="900" alt="The Look, Chat and Alerts settings tabs">
+
 ## Features
 - **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
   Feeds, with unread glow and mention counts. Hide or reorder channels.
