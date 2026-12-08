@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: |cff7aa2ffBlizzcord|r
+## Notes: A Discord-style chat window: channel list, grouped messages, class icons, toasts, themes. Blizzard's chat frames keep running hidden underneath.
+## Version: 0.6.3
+## IconTexture: Interface\AddOns\Blizzcord\media\icon.tga
+## SavedVariables: BlizzcordDB
+## SavedVariablesPerCharacter: BlizzcordHistory
+
+Core.lua
+Themes.lua
+Icons.lua
+History.lua
+Bridge.lua
+Window.lua
+Alerts.lua
+Recall.lua
+Copy.lua
+Settings.lua
+Boot.lua

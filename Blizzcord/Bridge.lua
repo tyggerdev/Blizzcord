@@ -1,0 +1,744 @@
+-- Blizzcord / Bridge
+-- Blizzard's chat frames stay alive (hidden) and keep formatting every message.
+-- We post-hook their AddMessage (hooksecurefunc, never a replacement: the hook
+-- wrapper reads as secure, so Blizzard's own tail code keeps running untainted)
+-- and copy each finished line into our own conversation history.
+--
+-- Rules this file follows (learned from the EllesmereUIChat engine, which hit
+-- the same taint problems on this client):
+--   * no hooks on FCF_* functions, no fields written onto Blizzard frames
+--   * only permanent, open chat frames are hooked (temporary whisper windows
+--     are seeded inside Blizzard's own copy loop; hooking them taints it)
+--   * secret strings (encounters / M+ / PvP lockdown) pass through whole: no
+--     concatenation, gsub, find, or comparison on them; they render as one line
+--   * every comparison on a possibly-secret value is gated by issecretvalue
+
+local _, ns = ...
+local issecret = ns.issecret
+local format, lower, floor = string.format, string.lower, math.floor
+
+ns.convs = {}
+ns.myName = nil
+ns.myNameLower = nil
+ns.myClass = nil
+
+local MAX_HISTORY = 300
+local whisperSeq = 0
+
+-- ---------------------------------------------------------------------------
+-- Conversations
+-- ---------------------------------------------------------------------------
+ns.GROUP_ORDER = { "Channels", "Social", "Whispers", "Feeds" }
+
+local TEMPLATES = {
+  say     = { label = "Say",            tag = "S", group = "Channels", order = 10, topic = "Nearby players",           ctype = "SAY" },
+  guild   = { label = "Guild",          tag = "G", group = "Social",   order = 10, topic = "Guild chat",               ctype = "GUILD" },
+  officer = { label = "Officers",       tag = "O", group = "Social",   order = 11, topic = "Officer chat",             ctype = "OFFICER" },
+  party   = { label = "Party",          tag = "P", group = "Social",   order = 12, topic = "Party chat",               ctype = "PARTY" },
+  raid    = { label = "Raid",           tag = "R", group = "Social",   order = 13, topic = "Raid chat",                ctype = "RAID" },
+  instance = { label = "Instance",      tag = "I", group = "Social",   order = 14, topic = "Instance group chat",      ctype = "INSTANCE_CHAT" },
+  chx     = { label = "Channels",       tag = "#", group = "Channels", order = 90, topic = "Chat channels",            ctype = "CHANNEL" },
+  whisperx = { label = "Whispers",      tag = "@", group = "Whispers", order = 1,  topic = "Whispers",                 ctype = "WHISPER" },
+  loot    = { label = "Loot & rewards", tag = "$", group = "Feeds",    order = 10, topic = "Loot, money, XP and reputation", ctype = "LOOT", feed = true },
+  system  = { label = "System",         tag = "!", group = "Feeds",    order = 11, topic = "System messages",          ctype = "SYSTEM", feed = true },
+  -- Messages switched to "Hide" land here: never listed, but still saved to the history.
+  hidden  = { label = "Hidden",         tag = "-", group = "Hidden",   order = 99, topic = "Hidden messages",          ctype = "SYSTEM", feed = true },
+}
+
+-- ---------------------------------------------------------------------------
+-- Feed rules: where the noisier message types go (Settings > Feeds).
+-- The first option of each rule is its default.
+-- ---------------------------------------------------------------------------
+local SAY, SYS, HIDE = { "Say", "say" }, { "System", "system" }, { "Hide", "hidden" }
+local LOOT = { "Loot", "loot" }
+
+ns.FEED_RULES = {
+  { id = "npc", label = "NPC chatter", options = { SAY, SYS, HIDE },
+    tip = "What NPCs say, yell, emote and whisper.",
+    events = { "MONSTER_SAY", "MONSTER_YELL", "MONSTER_EMOTE", "MONSTER_WHISPER", "MONSTER_PARTY" } },
+  { id = "xp", label = "XP, honor, rep", options = { LOOT, SYS, HIDE },
+    tip = "Experience, honor and reputation gains.",
+    events = { "COMBAT_XP_GAIN", "COMBAT_HONOR_GAIN", "COMBAT_FACTION_CHANGE" } },
+  { id = "achieve", label = "Achievements", options = { SYS, LOOT, HIDE },
+    tip = "Achievements other players earn. Guild achievements stay in Guild.",
+    events = { "ACHIEVEMENT" } },
+  { id = "guildloot", label = "Guild loot", options = { { "Guild", "guild" }, SYS, HIDE },
+    tip = "Announcements of items looted by guild members.",
+    events = { "GUILD_ITEM_LOOTED" } },
+  { id = "afk", label = "AFK replies", options = { { "Whisper", "whisper" }, SYS },
+    tip = "Away / busy auto-replies when you whisper someone.",
+    events = { "AFK", "DND" } },
+  { id = "online", label = "Online / offline", options = { SYS, HIDE },
+    tip = "Friends and guild members coming online or going offline.",
+    events = { "BN_INLINE_TOAST_ALERT", "BN_INLINE_TOAST_BROADCAST", "BN_INLINE_TOAST_BROADCAST_INFORM" } },
+  { id = "notices", label = "Channel notices", options = { SYS, HIDE },
+    tip = "Joining, leaving and moderation notices for chat channels.",
+    events = { "CHANNEL_NOTICE", "CHANNEL_NOTICE_USER", "CHANNEL_JOIN", "CHANNEL_LEAVE" } },
+  { id = "boss", label = "Boss / battle", options = { SYS, HIDE },
+    tip = "Boss emotes and whispers, battleground announcements.",
+    events = { "RAID_BOSS_EMOTE", "RAID_BOSS_WHISPER", "BG_SYSTEM_NEUTRAL", "BG_SYSTEM_ALLIANCE", "BG_SYSTEM_HORDE" } },
+  { id = "addons", label = "Addon text", options = { SYS, HIDE },
+    tip = "Text printed by addons and by commands such as /played.", events = {} },
+}
+
+local ruleByEvent, ruleByID = {}, {}
+for _, rule in ipairs(ns.FEED_RULES) do
+  ruleByID[rule.id] = rule
+  for _, e in ipairs(rule.events) do ruleByEvent[e] = rule end
+end
+
+function ns.FeedTarget(id)
+  local rule = ruleByID[id]
+  local chosen = ns.cfg.feeds[id]
+  for _, opt in ipairs(rule.options) do
+    if opt[2] == chosen then return chosen end
+  end
+  return rule.options[1][2]
+end
+
+-- "X has come online." / "X has gone offline." arrive as plain system messages.
+local onlinePatterns
+local function IsOnlineNotice(msg)
+  if not onlinePatterns then
+    onlinePatterns = {}
+    for _, name in ipairs({ "ERR_FRIEND_ONLINE_SS", "ERR_FRIEND_OFFLINE_S" }) do
+      local tpl = _G[name]
+      if type(tpl) == "string" then
+        local p = tpl:gsub("%%%d?%$?s", "\001"):gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"):gsub("\001", ".-")
+        onlinePatterns[#onlinePatterns + 1] = "^" .. p .. "$"
+      end
+    end
+  end
+  for _, p in ipairs(onlinePatterns) do
+    if msg:find(p) then return true end
+  end
+  return false
+end
+
+-- With the game's chat timestamps on, Blizzard puts the time at the front of each line.
+-- We draw our own time, so take theirs off.
+local function StripStamp(msg)
+  local cv = GetCVar and GetCVar("showTimestamps")
+  if not cv or cv == "none" then return msg end
+  local rest = msg:match("^%d%d?:%d%d(.*)$")
+  if not rest then return msg end
+  rest = rest:gsub("^:%d%d", ""):gsub("^%s*[AP]M", "")
+  return (rest:gsub("^%s+", ""))
+end
+
+local function TypeColor(ctype)
+  local info = _G.ChatTypeInfo and _G.ChatTypeInfo[ctype]
+  if info then return { info.r or 1, info.g or 1, info.b or 1 } end
+  return { 1, 1, 1 }
+end
+
+local function NewConv(key, def)
+  local c = {
+    key = key, label = def.label, tag = def.tag, group = def.group, order = def.order or 50,
+    topic = def.topic, feed = def.feed, color = def.color or TypeColor(def.ctype or "SAY"),
+    unread = 0, mention = 0, history = {}, ctype = def.ctype,
+    isWhisper = def.isWhisper, who = def.who,
+  }
+  ns.convs[key] = c
+  if ns.ArchiveLoad then ns.ArchiveLoad(c) end     -- saved history comes back with the conversation
+  if ns.OnConvListChanged then ns.OnConvListChanged() end
+  return c
+end
+
+function ns.EnsureConv(key)
+  local c = ns.convs[key]
+  if c then return c end
+  local t = TEMPLATES[key]
+  if not t then return nil end
+  return NewConv(key, t)
+end
+
+-- Numbered world / custom channel ("1. General", "2. Trade", ...)
+-- "Trade - City" / "General - Stormwind" -> "Trade" / "General". The full name goes in the tooltip.
+function ns.ShortChannelName(name)
+  if type(name) ~= "string" then return name end
+  return name:match("^(.-) %- ") or name
+end
+
+-- The game's channel list and its chat events spell two channels differently ("Services" /
+-- "Trade (Services)", "TradeLocal" / "Trade (Local)"). Each pair is one channel, keyed by the
+-- long form (which is what the saved history already uses).
+local ALIAS = { services = "Trade (Services)", tradelocal = "Trade (Local)" }
+local LABEL = { ["trade (services)"] = "Services", ["trade (local)"] = "TradeLocal" }
+
+-- What the list shows. Only the label changes, never the key.
+function ns.ChannelLabel(name)
+  return LABEL[lower(name)] or name
+end
+
+function ns.CanonKey(key)
+  local name = key:match("^ch:(.+)$")
+  local long = name and ALIAS[name]
+  return long and ("ch:" .. lower(long)) or key
+end
+
+-- Keyed by the channel's name without the zone ("ch:trade"), not its number, so a channel that
+-- drops out (Trade outside a city) keeps its entry, its history and its selection.
+function ns.ChannelConv(index, baseName, r, g, b)
+  local key, short, full
+  if type(baseName) == "string" and baseName:find("^Community:") then
+    -- a community stream: the game's name for it is an ID, ask for the readable one
+    local resolve = (_G.ChatFrameUtil and _G.ChatFrameUtil.ResolveChannelName) or _G.ChatFrame_ResolveChannelName
+    local ok, readable = false, nil
+    if resolve then ok, readable = pcall(resolve, baseName) end
+    key = "ch:" .. lower(baseName)
+    short = (ok and type(readable) == "string" and readable ~= "" and readable) or "Community"
+    full = short
+  else
+    local name = ns.ShortChannelName(baseName) or ("Channel " .. index)
+    local long = ALIAS[lower(name)]
+    name = long or name
+    key = "ch:" .. lower(name)
+    short = ns.ChannelLabel(name)
+    full = long or baseName or name
+  end
+  local c = ns.convs[key]
+  local topic = index .. ". " .. full
+  if c then
+    local changed = c.unavailable or c.chIndex ~= index or c.label ~= short
+    c.unavailable = nil
+    c.chIndex = index
+    c.tag = tostring(index)
+    c.order = 20 + index
+    c.label = short
+    c.topic = topic
+    c.ctype = "CHANNEL" .. index
+    if r then c.color = { r, g, b } end
+    if changed and ns.OnConvListChanged then ns.OnConvListChanged() end
+    return c
+  end
+  c = NewConv(key, {
+    label = short, tag = tostring(index), group = "Channels", order = 20 + index,
+    topic = topic,
+    color = (r and { r, g, b }) or TypeColor("CHANNEL" .. index),
+    ctype = "CHANNEL" .. index,
+  })
+  c.chIndex = index
+  return c
+end
+
+-- A channel we remember but are not in right now (greyed out, still selectable/selected).
+function ns.ChannelPlaceholder(key, label, idx)
+  local c = ns.convs[key]
+  if c then return c end
+  if not label then
+    label = (key:match("^ch:(.+)$") or key):gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end)
+  end
+  c = NewConv(key, {
+    label = ns.ChannelLabel(label), tag = idx and tostring(idx) or "#", group = "Channels", order = 20 + (idx or 70),
+    topic = label .. " (not joined)", color = TypeColor("CHANNEL"), ctype = "CHANNEL",
+  })
+  c.unavailable = true
+  return c
+end
+
+function ns.WhisperConv(who)
+  local key = "w:" .. lower(who)
+  local c = ns.convs[key]
+  if c then return c end
+  whisperSeq = whisperSeq + 1
+  local short = ns.IS_FOREVER and who or (who:match("^([^-]+)") or who)
+  return NewConv(key, {
+    label = short, tag = "@", group = "Whispers", order = 100 + whisperSeq,
+    topic = "Whisper with " .. who, ctype = "WHISPER", isWhisper = true, who = who,
+  })
+end
+
+function ns.CloseConv(key)
+  local c = ns.convs[key]
+  if not c or not key:find("^w:") then return end
+  if ns.ArchiveClose then ns.ArchiveClose(c) end   -- hidden only; the saved text is kept
+  ns.convs[key] = nil
+  if ns.OnConvListChanged then ns.OnConvListChanged() end
+  if ns.OnConvClosed then ns.OnConvClosed(key) end
+end
+
+-- Baseline entries so the list is not empty before the first line arrives.
+function ns.EnsureBaseline()
+  ns.EnsureConv("say")
+  ns.EnsureConv("loot")
+  ns.EnsureConv("system")
+  if IsInGuild and IsInGuild() then ns.EnsureConv("guild") end
+  if IsInRaid and IsInRaid() then
+    ns.EnsureConv("raid")
+  elseif IsInGroup and IsInGroup() then
+    ns.EnsureConv("party")
+  end
+  if GetChannelList then
+    local list = { GetChannelList() }
+    local joined, any = {}, false
+    for i = 1, #list, 3 do
+      local id, name = list[i], list[i + 1]
+      if type(id) == "number" and type(name) == "string" and not issecret(name) then
+        local c = ns.ChannelConv(id, name)
+        joined[c.key] = true
+        any = true
+      end
+    end
+    -- Channels we know but are no longer in: grey them out, keep them (and their selection).
+    if any then
+      local changed = false
+      for k, c in pairs(ns.convs) do
+        if k:find("^ch:") and not joined[k] and not c.unavailable then
+          c.unavailable = true
+          changed = true
+        end
+      end
+      if changed and ns.OnConvListChanged then ns.OnConvListChanged() end
+    end
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Classification of one Blizzard line
+-- ---------------------------------------------------------------------------
+local CAT = {
+  SAY = "say", YELL = "say", EMOTE = "say", TEXT_EMOTE = "say",
+  MONSTER_SAY = "say", MONSTER_YELL = "say", MONSTER_EMOTE = "say", MONSTER_WHISPER = "say",
+  PARTY = "party", PARTY_LEADER = "party", PARTY_GUIDE = "party", MONSTER_PARTY = "party",
+  INSTANCE_CHAT = "instance", INSTANCE_CHAT_LEADER = "instance",
+  RAID = "raid", RAID_LEADER = "raid", RAID_WARNING = "raid",
+  GUILD = "guild", GUILD_ACHIEVEMENT = "guild", OFFICER = "officer",
+  LOOT = "loot", MONEY = "loot", SKILL = "loot", COMBAT_XP_GAIN = "loot", COMBAT_HONOR_GAIN = "loot",
+  COMBAT_FACTION_CHANGE = "loot", CURRENCY = "loot", TRADESKILLS = "loot", PET_INFO = "loot",
+  WHISPER = "whisper", WHISPER_INFORM = "whisper", BN_WHISPER = "whisper", BN_WHISPER_INFORM = "whisper",
+  CHANNEL = "channel", COMMUNITIES_CHANNEL = "channel",
+}
+
+-- Events whose formatted text is "<player link><verb>: <body>" and can be split
+-- into a Discord-style author + body.
+local SPEECH = {
+  SAY = true, YELL = true, PARTY = true, PARTY_LEADER = true, PARTY_GUIDE = true,
+  INSTANCE_CHAT = true, INSTANCE_CHAT_LEADER = true, RAID = true, RAID_LEADER = true, RAID_WARNING = true,
+  GUILD = true, OFFICER = true, CHANNEL = true, COMMUNITIES_CHANNEL = true,
+  WHISPER = true, WHISPER_INFORM = true, BN_WHISPER = true, BN_WHISPER_INFORM = true,
+}
+
+local classByName = {}
+ns.classByName = classByName
+
+local ArgString, ArgNumber   -- defined below, used by ResolveName
+
+local function ParseSpeech(msg)
+  local s, e, target, label = msg:find("|H(player:[^|]+)|h(.-)|h")
+  if not s then s, e, target, label = msg:find("|H(BNplayer:[^|]+)|h(.-)|h") end
+  if not s then s, e, target, label = msg:find("|H(playerCommunity:[^|]+)|h(.-)|h") end
+  if not s then return nil end
+  local name = label:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%[", ""):gsub("%]$", "")
+  if name == "" then return nil end
+  local rest = msg:sub(e + 1)
+  rest = rest:gsub("^|r", "")
+  local body = rest:match("^[^:|]-:%s*(.*)$")
+  if body and (#rest - #body) > 70 then body = nil end
+  return target, name, body
+end
+
+-- Words in a name, split at spaces and at the surname separator (never at "-").
+local function WordCount(s)
+  local n = 0
+  for _ in s:gmatch("[^ ]+") do n = n + 1 end
+  if ns.SEP ~= " " and ns.SEP ~= "" then
+    local _, extra = s:gsub(ns.SEP:gsub("%W", "%%%0"), "")
+    n = n + extra
+  end
+  return n
+end
+
+local rawLog = {}
+ns.rawLog = rawLog
+
+-- The best full display name for the sender of a line.
+-- WoW Forever: "First Last" (no realms). The player link's label, the link target,
+-- the event's author argument and the GUID may each carry only part of it, so we
+-- gather them and keep the one with the most words. Retail: the label minus "-Realm".
+-- Returns display name, classFile (from the GUID) .
+local function ResolveName(target, label, args, guid, etype)
+  local guidName, guidRealm, classFile, guidFull
+  if guid and GetPlayerInfoByGUID then
+    local ok, _, cf, _, _, _, gname, grealm = pcall(GetPlayerInfoByGUID, guid)
+    if ok then
+      if type(cf) == "string" and not issecret(cf) then classFile = cf end
+      if type(gname) == "string" and not issecret(gname) and gname ~= "" then
+        guidName, guidRealm = gname, grealm
+        guidFull = ns.WithSurname(gname, grealm)
+      end
+    end
+  end
+  local best
+  if ns.IS_FOREVER then
+    local field = target:match("^player:([^:]+)") or target:match("^playerCommunity:([^:]+)")
+    local a2 = ArgString(args, 2)
+    local cands = { guidFull, field, label, a2 }
+    for i = 1, 4 do
+      local c = cands[i]
+      if type(c) == "string" and c ~= "" and (not best or WordCount(c) > WordCount(best)
+          or (WordCount(c) == WordCount(best) and #c > #best)) then
+        best = c
+      end
+    end
+    best = best or label
+  else
+    best = label:match("^([^-]+)") or label
+  end
+  if etype then
+    rawLog[#rawLog + 1] = format("%s | target=%s | label=%s | arg2=%s | guid=%s/%s | chosen=%s", etype,
+      tostring(target), tostring(label), tostring(ArgString(args, 2)), tostring(guidName), tostring(guidRealm), tostring(best))
+    if #rawLog > 6 then table.remove(rawLog, 1) end
+  end
+  return best, classFile
+end
+
+ArgString = function(args, i)
+  local v = args and args[i]
+  if type(v) == "string" and not issecret(v) and v ~= "" then return v end
+  return nil
+end
+
+ArgNumber = function(args, i)
+  local v = args and args[i]
+  if type(v) == "number" and not issecret(v) then return v end
+  return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Levels. Chat lines carry no level, so remember what we have seen: ourselves,
+-- the guild roster, group members, the target / mouse-over, and the unit behind
+-- a chat GUID when that player is nearby. Shown as "(60)" only when known.
+-- ---------------------------------------------------------------------------
+local levelByName = {}
+ns.levelByName = levelByName
+
+function ns.NoteLevel(name, level)
+  if type(name) ~= "string" or issecret(name) or name == "" then return end
+  if type(level) ~= "number" or issecret(level) or level < 1 then return end
+  levelByName[lower(name)] = level
+end
+
+function ns.LevelOf(name)
+  if type(name) ~= "string" then return nil end
+  return levelByName[lower(name)]
+end
+
+function ns.NoteUnit(unit)
+  if not (UnitExists and UnitExists(unit) and UnitIsPlayer and UnitIsPlayer(unit)) then return end
+  local full = ns.UnitFull(unit)
+  local level = UnitLevel and UnitLevel(unit)
+  ns.NoteLevel(full, level)
+end
+
+local function LevelFromGUID(guid)
+  if type(guid) ~= "string" or not _G.UnitTokenFromGUID then return nil end
+  local ok, unit = pcall(UnitTokenFromGUID, guid)
+  if not ok or type(unit) ~= "string" or issecret(unit) then return nil end
+  local ok2, level = pcall(UnitLevel, unit)
+  if ok2 and type(level) == "number" and not issecret(level) and level > 0 then return level end
+  return nil
+end
+
+function ns.ScanGroup()
+  if IsInRaid and IsInRaid() then
+    for i = 1, 40 do ns.NoteUnit("raid" .. i) end
+  elseif IsInGroup and IsInGroup() then
+    for i = 1, 4 do ns.NoteUnit("party" .. i) end
+  end
+end
+
+local lastGuildScan = 0
+function ns.ScanGuild()
+  if not (GetNumGuildMembers and GetGuildRosterInfo) then return end
+  local now = GetTime()
+  if now - lastGuildScan < 5 then return end
+  lastGuildScan = now
+  for i = 1, GetNumGuildMembers() do
+    local name, _, _, level = GetGuildRosterInfo(i)
+    if type(name) == "string" and not issecret(name) then
+      ns.NoteLevel(ns.IS_FOREVER and name or (name:match("^([^-]+)") or name), level)
+    end
+  end
+end
+
+local lastRosterAsk = 0
+function ns.RequestRoster()
+  if not (IsInGuild and IsInGuild()) then return end
+  local now = GetTime()
+  if now - lastRosterAsk < 30 then return end
+  lastRosterAsk = now
+  if _G.C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster)
+  elseif _G.GuildRoster then pcall(GuildRoster) end
+end
+
+-- "Guild Message of the Day: ..." arrives as a system-style line without chat event data.
+local motdPrefix
+local function IsGuildMotd(msg)
+  if not motdPrefix then
+    local tpl = _G.GUILD_MOTD_TEMPLATE or "Guild Message of the Day: %s"
+    motdPrefix = tpl:match("^(.-)%%s") or "Guild Message of the Day: "
+  end
+  if motdPrefix == "" then return false end
+  local s = msg:find(motdPrefix, 1, true)
+  return s ~= nil and s < 12
+end
+
+-- ---------------------------------------------------------------------------
+-- Alert words (Settings > Alerts): whole words, any capitals, plurals count.
+-- ---------------------------------------------------------------------------
+local wordSource, wordList = nil, {}
+function ns.AlertWords()
+  local source = ns.cfg.alertWords
+  if source ~= wordSource then
+    wordSource, wordList = source, {}
+    for part in source:gmatch("[^,]+") do
+      local w = lower((part:gsub("^%s+", ""):gsub("%s+$", "")))
+      if #w >= 2 then wordList[#wordList + 1] = w end
+    end
+  end
+  return wordList
+end
+
+function ns.IsWholeWord(low, s, e)
+  if low:sub(s - 1, s - 1):match("%w") and s > 1 then return false end
+  local after = low:sub(e + 1, e + 1)
+  if after == "s" then after = low:sub(e + 2, e + 2) end
+  return not after:match("%w")
+end
+
+local function HasAlertWord(body)
+  local words = ns.AlertWords()
+  if #words == 0 then return false end
+  -- look at what is readable: link names count, link data and colour codes don't
+  local low = lower((body:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")))
+  for _, w in ipairs(words) do
+    local s, e = low:find(w, 1, true)
+    while s do
+      if ns.IsWholeWord(low, s, e) then return true end
+      s, e = low:find(w, e + 1, true)
+    end
+  end
+  return false
+end
+
+local seenA, seenB, seenCount = {}, {}, 0
+
+function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
+  if type(msg) ~= "string" then return end
+  local args = type(eventArgs) == "table" and eventArgs or nil
+
+  -- The same message arrives once per Blizzard frame that shows it: drop repeats by lineID.
+  local lineID = args and args[11]
+  if type(lineID) == "number" and not issecret(lineID) and lineID ~= 0 then
+    if seenA[lineID] or seenB[lineID] then
+      ns.stats.dupes = ns.stats.dupes + 1
+      return
+    end
+    seenA[lineID] = true
+    seenCount = seenCount + 1
+    if seenCount > 400 then seenB = seenA; seenA = {}; seenCount = 0 end
+  end
+
+  ns.stats.lines = ns.stats.lines + 1
+  local ev = event
+  if type(ev) ~= "string" or issecret(ev) then ev = nil end
+  local etype = ev and ev:match("^CHAT_MSG_(.+)$") or nil
+  local cat = (etype and CAT[etype]) or "system"
+  local plain = not issecret(msg)
+  if plain then msg = StripStamp(msg) end
+
+  -- The guild message of the day belongs to Guild, not System.
+  local motd = false
+  if cat == "system" and plain and IsGuildMotd(msg) then
+    cat = "guild"
+    motd = true
+  end
+
+  -- The user's feed choices (Settings > Feeds).
+  if not motd then
+    local rule = etype and ruleByEvent[etype]
+    if not rule and plain then
+      if etype == "SYSTEM" and IsOnlineNotice(msg) then
+        rule = ruleByID.online
+      elseif not ev and not msg:find("Blizzcord", 1, true) then
+        rule = ruleByID.addons
+      end
+    end
+    if rule then cat = ns.FeedTarget(rule.id) end
+  end
+
+  -- Split the sender from the text first: whisper conversations are keyed by the
+  -- other player's full name, which comes out of the player link.
+  local target, label, body, sender, senderClass
+  if plain and etype and SPEECH[etype] then
+    target, label, body = ParseSpeech(msg)
+    if target then sender, senderClass = ResolveName(target, label, args, ArgString(args, 12), etype) end
+  end
+
+  local conv
+  if cat == "channel" then
+    local idx = ArgNumber(args, 8)
+    if idx and idx > 0 then
+      conv = ns.ChannelConv(idx, ArgString(args, 9), r, g, b)
+    else
+      conv = ns.EnsureConv("chx")
+    end
+  elseif cat == "whisper" then
+    local who = sender or ArgString(args, 2)
+    if who then conv = ns.WhisperConv(who) else conv = ns.EnsureConv("whisperx") end
+  else
+    conv = ns.EnsureConv(cat)
+  end
+  if not conv then return end
+
+  -- The same MOTD can reach several of Blizzard's frames without a line ID: keep one.
+  if motd then
+    local h, now = conv.history, time()
+    for i = #h, math.max(1, #h - 4), -1 do
+      if h[i].text == msg and now - (h[i].ts or 0) < 30 then return end
+    end
+  end
+
+  local rec = { ts = time(), r = r or 1, g = g or 1, b = b or 1, text = msg, cat = cat, etype = etype, old = backfill, convKey = conv.key }
+
+  if not plain then
+    rec.secret = true
+    rec.kind = "line"
+  else
+    rec.kind = "line"
+    if target and body and sender then
+      rec.kind = "speech"
+      rec.body = body
+      if etype == "WHISPER_INFORM" or etype == "BN_WHISPER_INFORM" then
+        rec.mine = true
+        rec.author = ns.myName or sender
+        rec.class = ns.myClass
+      else
+        rec.author = sender
+        rec.link = target
+        local class = senderClass or classByName[sender]
+        if senderClass then classByName[sender] = senderClass end
+        rec.class = class
+        if ns.myName and (sender == ns.myName or sender == ns.myFirst) then
+          rec.mine = true
+          rec.link = nil
+          rec.author = ns.myName
+          rec.class = rec.class or ns.myClass
+        end
+      end
+      local seenLevel = LevelFromGUID(ArgString(args, 12))
+      if seenLevel then ns.NoteLevel(rec.author, seenLevel) end
+      rec.level = ns.LevelOf(rec.author)
+      -- mention detection (first name or full name; not for our own lines or old backfilled ones)
+      if not rec.mine and not backfill and cat ~= "whisper" then
+        if ns.myNameLower and #ns.myNameLower >= 3 and lower(body):find(ns.myNameLower, 1, true) then
+          rec.mention, rec.byName = true, true
+        end
+        if HasAlertWord(body) then
+          rec.mention, rec.byWord = true, true
+        end
+      end
+    end
+  end
+
+  -- After /reload, Blizzard's frames can still hold lines that are already saved.
+  if backfill and ns.ArchiveIsDup and ns.ArchiveIsDup(conv, rec) then return end
+
+  ns.AddRecord(conv, rec)
+
+  if conv.key == "guild" then
+    if not backfill then ns.RequestRoster() end        -- levels come from the guild roster
+    if ns.MaybeDefaultGuild then ns.MaybeDefaultGuild() end
+  end
+end
+
+ns.seq = 0
+
+function ns.AddRecord(conv, rec)
+  ns.seq = ns.seq + 1
+  rec.seq = ns.seq
+  local h = conv.history
+  h[#h + 1] = rec
+  if ns.ArchiveAdd then ns.ArchiveAdd(conv, rec) end   -- permanent copy (never trimmed)
+  -- Only the in-memory window is trimmed, for speed; the archive keeps everything.
+  local old = #h
+  if old > MAX_HISTORY + 60 then
+    local drop = old - MAX_HISTORY
+    local new = old - drop
+    for i = 1, new do h[i] = h[i + drop] end
+    for i = new + 1, old do h[i] = nil end
+  end
+  if ns.OnRecord then ns.OnRecord(conv, rec) end
+end
+
+-- ---------------------------------------------------------------------------
+-- Hooking Blizzard's frames
+-- ---------------------------------------------------------------------------
+local bridged = {}
+
+local function Tail(cf, msg, r, g, b, chatTypeID, accessID, typeID, event, eventArgs)
+  local ok, err = pcall(ns.Ingest, msg, r, g, b, chatTypeID, event, eventArgs, false)
+  if not ok then
+    ns.stats.errors = ns.stats.errors + 1
+    if err ~= ns.lastError then
+      ns.lastError = err
+      print("|cffff5555Blizzcord bridge error:|r " .. tostring(err))
+    end
+  end
+end
+
+local function IsOpenPermanent(cf, index)
+  if cf.isTemporary then return false end
+  if cf == _G.COMBATLOG then return false end
+  if _G.FCF_IsChatWindowIndexActive then
+    local ok, active = pcall(_G.FCF_IsChatWindowIndexActive, index)
+    if ok then return active and true or false end
+  end
+  return true
+end
+
+local function Backfill(cf)
+  local ok, n = pcall(cf.GetNumMessages, cf)
+  if not ok or type(n) ~= "number" then return end
+  for i = math.max(1, n - 150), n do
+    local ok2, msg, r, g, b, chatTypeID, accessID, typeID, event, eventArgs = pcall(cf.GetMessageInfo, cf, i)
+    if ok2 and msg ~= nil then
+      pcall(ns.Ingest, msg, r, g, b, chatTypeID, event, eventArgs, true)
+    end
+  end
+end
+
+function ns.InstallBridges()
+  local count = _G.NUM_CHAT_WINDOWS or 10
+  for i = 1, count do
+    local cf = _G["ChatFrame" .. i]
+    if cf and not bridged[cf] and IsOpenPermanent(cf, i) then
+      bridged[cf] = true
+      ns.stats.bridged = ns.stats.bridged + 1
+      hooksecurefunc(cf, "AddMessage", Tail)
+      Backfill(cf)
+    end
+  end
+end
+
+function ns.BridgedCount()
+  local n = 0
+  for _ in pairs(bridged) do n = n + 1 end
+  return n
+end
+
+function ns.RefreshIdentity()
+  local full, first = ns.UnitFull("player")
+  if type(first) == "string" and not issecret(first) and first ~= "" then
+    ns.myFirst = first
+    ns.myNameLower = lower(first)          -- mentions match the first name (the full name contains it)
+    ns.myName = (type(full) == "string" and not issecret(full)) and full or first
+    if UnitLevel then ns.NoteLevel(ns.myName, UnitLevel("player")) end
+  end
+  local _, class = UnitClass and UnitClass("player")
+  if type(class) == "string" and not issecret(class) then
+    ns.myClass = class
+    if ns.myName then classByName[ns.myName] = class end
+  end
+end

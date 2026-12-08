@@ -1,0 +1,64 @@
+# Blizzcord
+
+A Discord-style chat window for **World of Warcraft: Forever**.
+
+> **Disclaimer:** Blizzcord is an unofficial, fan-made addon. It was not created by, and is not
+> affiliated with, endorsed by or sponsored by Blizzard Entertainment, Inc. or Discord Inc. in any way.
+> World of Warcraft and Blizzard Entertainment are trademarks of Blizzard Entertainment, Inc.
+> Discord is a trademark of Discord Inc.
+
+Blizzard's chat frames keep running hidden underneath, and Blizzcord shows each message in its own
+compact window. `/blizzcord stock on` brings the normal chat back at any time.
+
+**Status:** early release. Expect rough edges.
+
+## Features
+- **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
+  Feeds, with unread glow and mention counts. Hide or reorder channels.
+- **Several channels at once:** click the round indicators, or Ctrl / Shift / Alt-click.
+- **Grouped or one-line messages**, with class icons, levels (when known), first and last names, and a
+  choice of separators between speakers.
+- **Four themes** (Dark, Glass, Midnight, Ember), font and text size, background opacity, fade when idle,
+  window lock.
+- **Alerts:** optional pop-ups and sounds for whispers, your name, your own alert words and raid
+  warnings, with quiet options for combat and instances.
+- **Feeds:** choose where NPC chatter, XP, achievements, notices and addon messages go, or hide them.
+- **Up / Down** in the input line bring back your messages (with their channel) and `/` commands.
+  Protected commands such as `/cast` and `/target` can only be recalled with the game's own **Alt+Up**.
+- **Copy chat** to the clipboard, and a members / recent speakers drawer: click a name to whisper them.
+
+## Install
+
+**WowUp:** Get Addons > Install from URL, then paste this repository's address.
+
+**By hand:** download the zip from [Releases](../../releases) and unpack it so you have
+`World of Warcraft\_forever_\Interface\AddOns\Blizzcord\Blizzcord.toc`. Restart the game.
+
+## Commands
+`/blizzcord` or `/bc`, or the gear in the title bar.
+
+| Command | Does |
+|---------|------|
+| `/bc settings` | open the settings |
+| `/bc test` | add sample chat to try the layout (not saved) |
+| `/bc copy` | open the current view as text |
+| `/bc reset` | restore the window's size and position |
+| `/bc stock on` / `off` | show or hide Blizzard's chat |
+| `/bc help` | list every command |
+
+## Your chat history
+Blizzcord saves chat, **including whispers**, for each character, and never trims it.
+The game writes it on logout or `/reload` to a file on your own computer:
+
+`WTF\Account\<account>\<realm>\<character>\SavedVariables\Blizzcord.lua`
+
+Nothing is sent anywhere. The file grows as you play. To erase your history, close the game and delete
+that file and the `Blizzcord.lua.bak` beside it.
+
+## Reporting a problem
+Please open an issue with what you did, what you expected and what happened. `/bc debug` prints useful
+details, and `/bc names` helps with name problems. Check screenshots for other players' names before
+posting them.
+
+## License
+[MIT](LICENSE). You may use, change and share the code, provided the license notice stays with it.

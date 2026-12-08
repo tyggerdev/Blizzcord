@@ -1,0 +1,2112 @@
+-- Blizzcord / Window
+-- Our own chat window: header, channel rail, one ScrollingMessageFrame,
+-- member panel, composer slot for Blizzard's own edit box, toasts, idle fade.
+-- Everything here is a frame / texture / font string of ours. Blizzard chat
+-- widgets are only touched with plain setters (alpha, mouse, anchors, font).
+
+local _, ns = ...
+local cfg = ns.cfg
+local issecret = ns.issecret
+local format, floor, max, min = string.format, math.floor, math.max, math.min
+local H = ns.Hex2RGB
+
+local W = { railOpen = true, railW = 142, railOffset = 0, active = nil, idle = false,
+            alphaCur = 1, alphaTarget = 1, toasts = {}, lastRec = nil, selected = {}, merged = false }
+ns.W = W
+
+local DEFAULT_FONT = "Fonts\\ARIALN.TTF"
+if _G.ChatFontNormal and ChatFontNormal.GetFont then
+  local f = ChatFontNormal:GetFont()
+  if type(f) == "string" then DEFAULT_FONT = f end
+end
+
+local HEAD_H, COMP_H = 22, 26
+local RAIL_OPEN, RAIL_CLOSED = 142, 30
+local RAIL_MAX = 230     -- how far the list may widen to fit long names
+local MEMBERS_W = 150   -- wide enough for "First Last" names on WoW Forever
+local TAB_W = 13        -- the side tab that rolls the member drawer out
+local ROW_H, GROUP_H = 20, 16
+
+-- ---------------------------------------------------------------------------
+-- Fonts: the game's own, plus any registered with LibSharedMedia by other addons
+-- ---------------------------------------------------------------------------
+function ns.FontList()
+  local list = {
+    { "Default", DEFAULT_FONT },
+    { "Friz Quadrata", "Fonts\\FRIZQT__.TTF" },
+    { "Arial Narrow", "Fonts\\ARIALN.TTF" },
+    { "Skurri", "Fonts\\skurri.ttf" },
+    { "Morpheus", "Fonts\\MORPHEUS.ttf" },
+  }
+  local lsm = _G.LibStub and _G.LibStub("LibSharedMedia-3.0", true)
+  if lsm then
+    local have = {}
+    for _, f in ipairs(list) do have[f[1]] = true end
+    for _, name in ipairs(lsm:List("font")) do
+      if not have[name] then list[#list + 1] = { name, lsm:Fetch("font", name) } end
+    end
+  end
+  return list
+end
+
+local function FontPath()
+  for _, f in ipairs(ns.FontList()) do
+    if f[1] == cfg.font then return f[2] end
+  end
+  return DEFAULT_FONT
+end
+
+-- ---------------------------------------------------------------------------
+-- Theme colour registry
+-- ---------------------------------------------------------------------------
+local texTargets, fsTargets = {}, {}
+
+local function RegTex(t, role)
+  texTargets[#texTargets + 1] = { t = t, role = role }
+  return t
+end
+
+local function RegFS(fs, role)
+  fsTargets[#fsTargets + 1] = { fs = fs, role = role }
+  return fs
+end
+
+local function FS(parent, size, role, flags)
+  local fs = parent:CreateFontString(nil, "OVERLAY")
+  fs:SetFont(FontPath(), size, flags or "")
+  fs:SetJustifyH("LEFT")
+  RegFS(fs, role or "text")
+  return fs
+end
+
+-- The channel list always uses the default font, whatever font the chat is set to.
+local function RailFS(parent, size, role, flags)
+  local fs = FS(parent, size, role, flags)
+  fs:SetFont(DEFAULT_FONT, size, flags or "")
+  fs.keepFont = true
+  return fs
+end
+
+local function ApplyColors()
+  local th = ns.Theme()
+  local ba = ns.BgAlpha()
+  for _, e in ipairs(texTargets) do
+    local role = e.role
+    local r, g, b, a
+    if role == "win" then r, g, b = H(th.win); a = ba
+    elseif role == "head" then r, g, b = H(th.head); a = ba * th.hk
+    elseif role == "rail" then r, g, b = H(th.rail); a = ba * th.rk
+    elseif role == "comp" then r, g, b = H(th.head); a = ba * th.ck
+    elseif role == "sep" then r, g, b, a = unpack(th.sep)
+    elseif role == "border" then r, g, b, a = unpack(th.border)
+    elseif role == "inbg" then r, g, b, a = unpack(th.inbg)
+    elseif role == "panel" then r, g, b = H(th.win); a = 0.97
+    elseif role == "faintbox" then r, g, b = H(th.faint); a = 1
+    elseif role == "accentfill" then r, g, b = H(th.accent); a = 1
+    elseif role == "activebg" then r, g, b, a = unpack(th.activebg)
+    else r, g, b, a = 1, 1, 1, 1 end
+    e.t:SetColorTexture(r, g, b, a)
+  end
+  for _, e in ipairs(fsTargets) do
+    local c = th[e.role]
+    if c then e.fs:SetTextColor(H(c)) end
+  end
+end
+
+ns.RegTex, ns.RegFS, ns.FS, ns.ApplyColors = RegTex, RegFS, FS, ApplyColors
+
+local function MakeBorder(parent)
+  local function edge(p1, p2, horizontal)
+    local t = parent:CreateTexture(nil, "BORDER")
+    t:SetPoint(p1)
+    t:SetPoint(p2)
+    if horizontal then t:SetHeight(1) else t:SetWidth(1) end
+    RegTex(t, "border")
+  end
+  edge("TOPLEFT", "TOPRIGHT", true)
+  edge("BOTTOMLEFT", "BOTTOMRIGHT", true)
+  edge("TOPLEFT", "BOTTOMLEFT", false)
+  edge("TOPRIGHT", "BOTTOMRIGHT", false)
+end
+
+local function MiniButton(parent, text, w, h, onClick, tip)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(w, h)
+  local hl = b:CreateTexture(nil, "BACKGROUND")
+  hl:SetAllPoints()
+  hl:Hide()
+  b.hl = hl
+  local fs = FS(b, 12, "dim")
+  fs:SetPoint("CENTER", 0, 0)
+  fs:SetJustifyH("CENTER")
+  fs:SetText(text)
+  b.fs = fs
+  b:SetScript("OnEnter", function(self)
+    self.hl:SetColorTexture(unpack(ns.Theme().hover))
+    self.hl:Show()
+    if tip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText(tip)
+      GameTooltip:Show()
+    end
+  end)
+  b:SetScript("OnLeave", function(self)
+    self.hl:Hide()
+    GameTooltip:Hide()
+  end)
+  b:SetScript("OnClick", onClick)
+  return b
+end
+
+ns.MiniButton = MiniButton
+
+-- ---------------------------------------------------------------------------
+-- Text helpers
+-- ---------------------------------------------------------------------------
+-- Follows the game: the chat timestamp format if one is chosen (Options > Social),
+-- otherwise the 12 / 24 hour choice of the game's clock.
+local function TimeStr(ts)
+  local fmt = GetCVar and GetCVar("showTimestamps")
+  if type(fmt) == "string" and fmt ~= "" and fmt ~= "none" then
+    return (date(fmt, ts):gsub("%s+$", ""))
+  end
+  if GetCVar and GetCVar("timeMgrUseMilitaryTime") == "1" then return date("%H:%M", ts) end
+  return (date("%I:%M %p", ts):gsub("^0", ""))
+end
+
+local function DayKey(ts)
+  return date("%Y%m%d", ts)
+end
+
+local function StripEscapes(s)
+  s = s:gsub("|H.-|h(.-)|h", "%1")
+  s = s:gsub("|T.-|t", "")
+  s = s:gsub("|A.-|a", "")
+  s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
+  s = s:gsub("|r", "")
+  return s
+end
+
+-- Wrap occurrences of `name` in gold, but never inside a hyperlink or a colour code.
+local function GoldName(body, name, goldHex, wholeWord)
+  local low = body:lower()
+  local out, pos = {}, 1
+  while true do
+    local s, e = low:find(name, pos, true)
+    if not s then break end
+    local pre = body:sub(1, s - 1)
+    local inLink = false
+    local lh = pre:match(".*()|H")
+    if lh then
+      local cnt = 0
+      for _ in pre:sub(lh):gmatch("|h") do cnt = cnt + 1 end
+      if cnt < 2 then inLink = true end
+    end
+    local hex = pre:match("|c(%x*)$")
+    if (hex and #hex < 8) or pre:sub(-1) == "|" or (wholeWord and not ns.IsWholeWord(low, s, e)) then
+      inLink = true                                   -- leave this one alone
+    end
+    out[#out + 1] = body:sub(pos, s - 1)
+    if inLink then
+      out[#out + 1] = body:sub(s, e)
+    else
+      out[#out + 1] = "|cff" .. goldHex .. body:sub(s, e) .. "|r"
+    end
+    pos = e + 1
+  end
+  out[#out + 1] = body:sub(pos)
+  return table.concat(out)
+end
+
+local MENTION_BAR = "|TInterface\\Buttons\\WHITE8X8:12:2:0:0:8:8:0:8:0:8:255:211:77|t "
+local INDENT = "   "
+
+local function NameString(rec, th)
+  local icon = ns.ClassIcon(rec.class, 14)
+  if icon ~= "" then icon = icon .. " " end
+  local col = ns.ClassHex(rec.class) or th.text
+  if rec.link then
+    return format("%s|cff%s|H%s|h%s|h|r", icon, col, rec.link, rec.author)
+  end
+  return format("%s|cff%s%s|r", icon, col, rec.author)
+end
+
+-- Grouped layout header: icon, time, (level), first name, last name.
+local function HeaderString(rec, th, oneLine)
+  -- A message frame has one font size, so the header can't use a bigger font; a bigger
+  -- class icon makes its line taller instead (about 3px over the text size; the
+  -- one-line layout keeps the icon at text size).
+  local icon = cfg.showIcon and ns.ClassIcon(rec.class, (cfg.fontSize or 13) + (oneLine and 1 or 3)) or ""
+  if icon ~= "" then icon = icon .. " " end
+  local level = cfg.showLevel and (ns.LevelOf(rec.author) or rec.level)
+  local lv = level and format(" |cff%s(%d)|r", th.dim, level) or ""
+  local col = ns.ClassHex(rec.class) or th.text
+  local name
+  if rec.link then
+    name = format("|cff%s|H%s|h%s|h|r", col, rec.link, rec.author)
+  else
+    name = format("|cff%s%s|r", col, rec.author)
+  end
+  return format("%s|cff%s%s|r%s %s", icon, th.faint, TimeStr(rec.ts), lv, name)
+end
+
+-- ---------------------------------------------------------------------------
+-- Separators between speakers (Settings > Chat). A "group" is one speaker's run of
+-- messages in one channel (up to 5 minutes apart), or one channel's run of notices.
+--   line: a divider between groups      gap: a blank line between groups
+--   name: a line beside the name        bar: a class-coloured edge on each message
+-- ---------------------------------------------------------------------------
+local function SameGroup(prev, rec)
+  if not prev or prev.secret or rec.secret then return false end
+  if prev.kind ~= rec.kind or prev.convKey ~= rec.convKey then return false end
+  if rec.kind ~= "speech" then return true end
+  return prev.author == rec.author and (rec.ts - prev.ts) < 300
+end
+
+-- A strip of solid colour drawn inline with the text.
+local function Strip(height, width, hex)
+  local r, g, b = H(hex)
+  return format("|TInterface\\Buttons\\WHITE8X8:%d:%d:0:0:8:8:0:8:0:8:%d:%d:%d|t",
+    height, width, floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5))
+end
+
+-- `text` followed by a thin line to the right edge, when there is room for one.
+local function WithRule(text, th)
+  if not W.ruler then
+    W.ruler = W.win:CreateFontString(nil, "OVERLAY")
+    W.ruler:Hide()
+  end
+  local m = W.ruler
+  m:SetFont(FontPath(), cfg.fontSize, "")
+  m:SetText(text)
+  local used = (m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth()
+  local room = floor((W.smf:GetWidth() or 0) - used - 14)
+  if room < 24 then return text end
+  return text .. " " .. Strip(1, room, th.faint)
+end
+
+-- Adds the line(s) for one record. `prev` is the previously rendered record
+-- (for grouping and day dividers). Returns rec.
+local function RenderRec(rec, prev)
+  local smf = W.smf
+  local th = ns.Theme()
+  local tr, tg, tb = H(th.text)
+  local sep = cfg.separator
+
+  if not rec.secret and prev and not prev.secret and DayKey(prev.ts) ~= DayKey(rec.ts) then
+    smf:AddMessage(format("|cff%s----  %s  ----|r", th.faint, date("%A, %B %d", rec.ts)), 1, 1, 1)
+    prev = nil
+  end
+
+  local starts = not SameGroup(prev, rec)
+  if starts and prev then
+    if sep == "line" then
+      smf:AddMessage(Strip(1, max(1, floor((smf:GetWidth() or 0) - 8)), th.faint), 1, 1, 1)
+    elseif sep == "gap" then
+      smf:AddMessage(" ", 1, 1, 1)
+    end
+  end
+
+  if rec.secret then
+    smf:AddMessage(rec.text, rec.r, rec.g, rec.b)
+    return rec
+  end
+
+  -- Merged view (several channels selected): say where each line came from.
+  local srcLabel, srcShort = "", ""
+  if W.merged then
+    local c = ns.convs[rec.convKey]
+    if c then
+      local chex = ns.RGB2Hex(c.color[1], c.color[2], c.color[3])
+      srcLabel = format("|cff%s%s|r", chex, c.label)
+      srcShort = format("|cff%s[%s]|r ", chex, c.tag)
+    end
+  end
+
+  if rec.kind == "speech" then
+    local body = rec.body
+    if rec.mention then
+      if ns.myNameLower then body = GoldName(body, ns.myNameLower, th.gold) end
+      for _, word in ipairs(ns.AlertWords()) do body = GoldName(body, word, th.gold, true) end
+    end
+    local bar = rec.mention and cfg.fancy ~= false and MENTION_BAR or ""
+    -- side bar style: a class-coloured edge (gold for a mention) instead of the mention bar
+    local edge = ""
+    if sep == "bar" then
+      edge = Strip(cfg.fontSize, 2, rec.mention and th.gold or ns.ClassHex(rec.class) or th.dim) .. " "
+      bar = ""
+    end
+    if cfg.layout == "line" then
+      -- same order as the grouped header: [channel] icon time (level) First Last: text
+      local line = format("%s%s%s%s: %s", edge, bar, srcShort, HeaderString(rec, th, true), body)
+      if sep == "name" and starts then line = WithRule(line, th) end
+      smf:AddMessage(line, tr, tg, tb)
+    else
+      if starts then
+        -- one channel: icon time (level) First Last.
+        -- several: the channel on its own line, then icon time (level) First Last
+        local first, second = edge .. HeaderString(rec, th), nil
+        if srcLabel ~= "" then first, second = edge .. srcLabel, first end
+        if sep == "name" then first = WithRule(first, th) end
+        smf:AddMessage(first, tr, tg, tb)
+        if second then smf:AddMessage(second, tr, tg, tb) end
+      end
+      smf:AddMessage(edge .. INDENT .. bar .. body, tr, tg, tb)
+    end
+  else
+    smf:AddMessage(format("|cff%s%s|r %s%s", th.faint, TimeStr(rec.ts), srcShort, rec.text), rec.r, rec.g, rec.b)
+  end
+  return rec
+end
+
+-- The records of every selected conversation, oldest first.
+-- By time; lines in the same second keep their arrival order (saved lines from
+-- earlier sessions have older times than anything live).
+local function ViewRecords(perConv)
+  local all = {}
+  for key in pairs(W.selected) do
+    local c = ns.convs[key]
+    if c then
+      local h = c.history
+      for i = max(1, #h - perConv + 1), #h do all[#all + 1] = h[i] end
+    end
+  end
+  table.sort(all, function(a, b)
+    if a.ts ~= b.ts then return a.ts < b.ts end
+    return a.seq < b.seq
+  end)
+  return all
+end
+
+-- The current view as plain text, for the copy window.
+function ns.ViewText()
+  local out = {}
+  local many = ns.SelectedCount() > 1
+  for _, rec in ipairs(ViewRecords(1000)) do
+    local line
+    if rec.secret then
+      line = "[protected message]"
+    else
+      local c = many and ns.convs[rec.convKey]
+      local where = c and ("[" .. c.label .. "] ") or ""
+      if rec.kind == "speech" then
+        line = TimeStr(rec.ts) .. " " .. where .. rec.author .. ": " .. rec.body
+      else
+        line = TimeStr(rec.ts) .. " " .. where .. rec.text
+      end
+      line = StripEscapes(line):gsub("|cn.-:", ""):gsub("|K.-|k", "?"):gsub("|n", "\n")
+    end
+    out[#out + 1] = line
+  end
+  return table.concat(out, "\n")
+end
+
+function ns.RenderAll()
+  local smf = W.smf
+  if not smf then return end
+  smf:Clear()
+  W.lastRec = nil
+  W.ruleWidth = smf:GetWidth()          -- divider lines are drawn to this width
+  local th = ns.Theme()
+  W.merged = ns.SelectedCount() > 1
+  if W.merged then
+    -- several channels: interleave their histories
+    local all = ViewRecords(250)
+    for i = max(1, #all - 249), #all do W.lastRec = RenderRec(all[i], W.lastRec) end
+  else
+    local conv = ns.convs[W.active]
+    if not conv then return end
+    local h = conv.history
+    for i = max(1, #h - 249), #h do
+      if conv.newFrom and i == conv.newFrom then
+        smf:AddMessage(format("|cff%s----  NEW  ----|r", th.red), 1, 1, 1)
+        W.lastRec = nil
+      end
+      W.lastRec = RenderRec(h[i], W.lastRec)
+    end
+  end
+  smf:ScrollToBottom()
+end
+
+function ns.RenderAppend(rec)
+  W.lastRec = RenderRec(rec, W.lastRec)
+end
+
+-- ---------------------------------------------------------------------------
+-- Links
+-- ---------------------------------------------------------------------------
+-- Links whose tooltip can be shown on hover. Profession links ("trade:") must never
+-- go in here: giving one to a tooltip opens the profession window.
+local TIPS = {
+  item = true, spell = true, enchant = true, quest = true, achievement = true, talent = true,
+  currency = true, unit = true, glyph = true, instancelock = true, battlepet = true,
+  azessence = true, mount = true, transmogappearance = true, conduit = true, keystone = true,
+}
+
+local function LinkEnter(owner, link, text)
+  local t = type(link) == "string" and link:match("^(%a+):")
+  if t == "trade" then
+    GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+    GameTooltip:SetText(type(text) == "string" and text or "Profession")
+    GameTooltip:AddLine("Click to open", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  elseif t and TIPS[t] then
+    GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+    local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, link)
+    if ok then GameTooltip:Show() else GameTooltip:Hide() end
+  end
+end
+
+local function LinkClick(link, text, button)
+  local cf = _G.SELECTED_CHAT_FRAME or _G.DEFAULT_CHAT_FRAME
+  if _G.SetItemRef then pcall(_G.SetItemRef, link, text, button, cf) end
+end
+
+-- ---------------------------------------------------------------------------
+-- Rail (channel list)
+-- ---------------------------------------------------------------------------
+-- The key held while clicking to add a channel to the view (Settings > Channels).
+local MULTI_KEYS = {
+  ctrl = { "Ctrl", function() return IsControlKeyDown() end },
+  shift = { "Shift", function() return IsShiftKeyDown() end },
+  alt = { "Alt", function() return IsAltKeyDown() end },
+}
+local function MultiKey()
+  return MULTI_KEYS[cfg.multiKey] or MULTI_KEYS.ctrl
+end
+
+-- What each entry in the list is, for its tooltip: { description, command that talks there }
+local ABOUT = {
+  say      = { "Heard by players close to you. Yells, emotes and NPC talk show here too.", "/s" },
+  party    = { "Your party only.", "/p" },
+  raid     = { "Everyone in your raid, including raid warnings.", "/raid" },
+  instance = { "Your dungeon or battleground group.", "/i" },
+  guild    = { "Your guild. The message of the day shows here.", "/g" },
+  officer  = { "Guild officers only.", "/o" },
+  loot     = { "Loot, money, experience, honor, reputation and skill-ups." },
+  system   = { "Game messages and notices." },
+  chx      = { "Chat channel messages that have no channel number." },
+  whisperx = { "Private messages whose sender could not be read." },
+
+  ["ch:general"]          = { "General talk and questions for everyone in your zone." },
+  ["ch:trade"]            = { "Buying and selling, with a wider audience than TradeLocal." },
+  ["ch:trade (services)"] = { "Offering and asking for services, such as crafting and summons." },
+  ["ch:trade (local)"]    = { "Local trade chat for %s only. Use Trade to reach more players." },
+  ["ch:localdefense"]     = { "Warnings when your zone is under attack." },
+  ["ch:worlddefense"]     = { "Warnings about attacks anywhere in the world." },
+  ["ch:lookingforgroup"]  = { "Finding players for dungeons and group quests." },
+  ["ch:guildrecruitment"] = { "Guilds looking for members, and players looking for a guild." },
+}
+
+local function ChannelTooltip(conv)
+  GameTooltip:SetText(conv.label)
+  local about = ABOUT[conv.key]
+  local text, command = about and about[1], about and about[2]
+  if conv.key:find("^ch:") then
+    if conv.topic then GameTooltip:AddLine(conv.topic, 0.7, 0.7, 0.7, true) end   -- number and full name
+    if conv.key == "ch:trade (local)" then
+      local city = not conv.unavailable and GetRealZoneText and GetRealZoneText()
+      if not city or city == "" then city = "the city you're in" end
+      text = format(text, city)
+    elseif conv.key:find("^ch:community:") then
+      text = "A community channel. Only members of that community see it."
+    elseif not text then
+      text = "A chat channel you joined. Everyone in it sees your messages."
+    end
+    if conv.chIndex and not conv.unavailable then command = "/" .. conv.chIndex end
+  elseif conv.isWhisper then
+    -- no "/w name" hint: two-part names don't type cleanly there; selecting the row replies
+    text = "Private messages with " .. (conv.who or conv.label) .. ". Only the two of you see them. Select it to reply."
+  end
+  if text then GameTooltip:AddLine(text, 1, 1, 1, true) end
+
+  if command then
+    GameTooltip:AddLine("Talk here from anywhere: " .. command, 0.5, 0.8, 1, true)
+  elseif conv.feed then
+    GameTooltip:AddLine("Read only. Choose what shows here in Settings > Feeds.", 0.5, 0.8, 1, true)
+  end
+  if conv.mention > 0 then
+    GameTooltip:AddLine(conv.mention .. (conv.mention == 1 and " message" or " messages") .. " for you", 1, 0.4, 0.4)
+  elseif conv.unread > 0 then
+    GameTooltip:AddLine(conv.unread .. (conv.unread == 1 and " new message" or " new messages"), 1, 0.82, 0.3)
+  end
+  if conv.unavailable then
+    GameTooltip:AddLine("Not available right now. It stays selected and comes back when you join it again.", 1, 0.7, 0.3, true)
+  end
+  GameTooltip:AddLine(MultiKey()[1] .. "-click: add to / remove from the combined view", 0.5, 0.5, 0.5)
+  if conv.key:find("^w:") then GameTooltip:AddLine("Right-click to close", 0.5, 0.5, 0.5) end
+end
+local function GetRow(i)
+  local row = W.rows[i]
+  if row then return row end
+  row = CreateFrame("Button", nil, W.rail)
+  row:SetHeight(ROW_H)
+  row.bg = row:CreateTexture(nil, "BACKGROUND")
+  row.bg:SetAllPoints()
+  -- soft glow behind rows with messages waiting; it pulses for mentions and whispers
+  row.glow = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+  row.glow:SetTexture("Interface\\AddOns\\Blizzcord\\media\\glow.tga")
+  row.glow:SetBlendMode("ADD")
+  row.glow:SetAllPoints()
+  row.glow:Hide()
+  row.pulse = row.glow:CreateAnimationGroup()
+  row.pulse:SetLooping("BOUNCE")
+  local fade = row.pulse:CreateAnimation("Alpha")
+  fade:SetFromAlpha(0.2)
+  fade:SetToAlpha(0.7)
+  fade:SetDuration(0.9)
+  fade:SetSmoothing("IN_OUT")
+  row.bar = row:CreateTexture(nil, "ARTWORK")
+  row.bar:SetPoint("TOPLEFT")
+  row.bar:SetPoint("BOTTOMLEFT")
+  row.bar:SetWidth(2)
+  -- round indicator button: show channels together (modifier-clicking a row does the same)
+  row.cb = CreateFrame("Button", nil, row)
+  row.cb:SetSize(16, ROW_H)
+  row.cb:SetPoint("LEFT", 4, 0)
+  -- round indicator: a ring that fills with the channel colour when the channel is selected
+  row.cbBox = row.cb:CreateTexture(nil, "ARTWORK")
+  row.cbBox:SetTexture("Interface\\AddOns\\Blizzcord\\media\\ring.tga")
+  row.cbBox:SetSize(11, 11)
+  row.cbBox:SetPoint("CENTER")
+  row.cbIn = row.cb:CreateTexture(nil, "OVERLAY")
+  row.cbIn:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
+  row.cbIn:SetSize(11, 11)
+  row.cbIn:SetPoint("CENTER")
+  row.cb:SetScript("OnClick", function(self)
+    local r = self:GetParent()
+    if r.conv then ns.ToggleSelected(r.conv.key) end
+  end)
+  row.cb:SetScript("OnEnter", function(self)
+    if not cfg.channelTips then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Show together")
+    GameTooltip:AddLine("Click the circles to read several channels in one view.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  row.cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  row.label = RailFS(row, 12, "dim")
+  row.label:SetPoint("LEFT", 22, 0)
+  row.label:SetPoint("RIGHT", -26, 0)
+  row.label:SetWordWrap(false)
+  row.tag = RailFS(row, 12, "dim")
+  row.tag:SetPoint("CENTER", 0, 0)
+  row.tag:SetJustifyH("CENTER")
+  row.badgeBg = row:CreateTexture(nil, "ARTWORK")
+  row.badgeBg:SetSize(16, 13)
+  row.badgeBg:SetPoint("RIGHT", -5, 0)
+  row.badge = RailFS(row, 10, "text", "OUTLINE")
+  row.badge:SetPoint("CENTER", row.badgeBg, "CENTER", 0, 0)
+  row.badge:SetJustifyH("CENTER")
+  row.dot = row:CreateTexture(nil, "ARTWORK")
+  row.dot:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
+  row.dot:SetSize(7, 7)
+  row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  row:SetScript("OnClick", function(self, button)
+    if not self.conv then return end
+    if button == "RightButton" then
+      ns.CloseConv(self.conv.key)
+    elseif MultiKey()[2]() then
+      ns.ToggleSelected(self.conv.key)
+    elseif ns.SelectedCount() == 1 and W.active == self.conv.key then
+      ns.ResetSend()          -- clicking the selected channel again: send here again
+    else
+      ns.SetActive(self.conv.key)
+    end
+  end)
+  row:SetScript("OnEnter", function(self)
+    if not self.conv then return end
+    if not self.bg:IsShown() then
+      self.bg:SetColorTexture(unpack(ns.Theme().hover))
+      self.bg:Show()
+      self.hovered = true
+    end
+    if not cfg.channelTips then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    ChannelTooltip(self.conv)
+    GameTooltip:Show()
+  end)
+  row:SetScript("OnLeave", function(self)
+    GameTooltip:Hide()
+    if self.hovered then
+      self.hovered = nil
+      if self.conv and not W.selected[self.conv.key] then self.bg:Hide() end
+    end
+  end)
+  W.rows[i] = row
+  return row
+end
+
+local function GetGroupLabel(i)
+  local fs = W.groupLabels[i]
+  if fs then return fs end
+  fs = RailFS(W.rail, 9, "faint", "")
+  W.groupLabels[i] = fs
+  return fs
+end
+
+local function FillRow(row, conv)
+  local th = ns.Theme()
+  row.conv = conv
+  row.hovered = nil
+  local active = W.selected[conv.key] and true or false
+  local chex = ns.RGB2Hex(conv.color[1], conv.color[2], conv.color[3])
+  local cr, cg, cb = conv.color[1], conv.color[2], conv.color[3]
+  local away = conv.unavailable and true or false      -- not joined right now: greyed out, selection kept
+  if away then
+    cr, cg, cb = H(th.faint)
+    chex = ns.RGB2Hex(cr, cg, cb)
+  end
+  if W.railOpen then
+    row.cb:Show()
+    if active then
+      row.cbBox:SetVertexColor(cr, cg, cb)
+      row.cbIn:SetVertexColor(cr, cg, cb)
+      row.cbIn:Show()
+    else
+      row.cbBox:SetVertexColor(H(th.faint))
+      row.cbIn:Hide()
+    end
+  else
+    row.cb:Hide()
+  end
+  if active then
+    row.bg:SetColorTexture(unpack(th.activebg))
+    row.bg:Show()
+    row.bar:SetColorTexture(cr, cg, cb, 1)     -- selected rows carry their own colour
+    row.bar:Show()
+  else
+    row.bg:Hide()
+    row.bar:Hide()
+  end
+  local labelColor = (active or conv.unread > 0) and th.text or th.dim
+  if away then labelColor = th.faint end
+  row:SetAlpha(away and 0.6 or 1)
+  local rr, rg, rb = H(th.red)
+  local urgent = conv.mention > 0
+  if urgent or conv.unread > 0 then
+    if urgent then row.glow:SetVertexColor(rr, rg, rb) else row.glow:SetVertexColor(cr, cg, cb) end
+    row.glow:Show()
+    if urgent then
+      if not row.pulse:IsPlaying() then row.pulse:Play() end
+    else
+      row.pulse:Stop()
+      row.glow:SetAlpha(0.28)
+    end
+  else
+    row.pulse:Stop()
+    row.glow:Hide()
+  end
+  if W.railOpen then
+    row.label:Show()
+    row.tag:Hide()
+    if active then
+      -- selected: tag and name both in the channel colour (the same colour as its chat tag)
+      row.label:SetText(format("%s  %s", conv.tag, conv.label))
+      row.label:SetTextColor(cr, cg, cb)
+    else
+      row.label:SetText(format("|cff%s%s|r  %s", chex, conv.tag, conv.label))
+      row.label:SetTextColor(H(labelColor))
+    end
+    row.dot:Hide()
+    if conv.mention > 0 then
+      row.badgeBg:SetColorTexture(rr, rg, rb, 1)
+      row.badgeBg:Show()
+      row.badge:SetText(conv.mention > 99 and "99+" or conv.mention)
+      row.badge:SetTextColor(1, 1, 1)
+      row.badge:Show()
+    elseif conv.unread > 0 then
+      row.badgeBg:Hide()
+      row.badge:SetText(conv.unread > 99 and "99+" or conv.unread)
+      row.badge:SetTextColor(H(th.text))
+      row.badge:Show()
+    else
+      row.badgeBg:Hide()
+      row.badge:Hide()
+    end
+  else
+    row.label:Hide()
+    row.badgeBg:Hide()
+    row.badge:Hide()
+    row.tag:Show()
+    row.tag:SetText(conv.tag)
+    row.tag:SetTextColor(H(chex))
+    if conv.mention > 0 then
+      row.dot:SetVertexColor(rr, rg, rb)
+      row.dot:ClearAllPoints()
+      row.dot:SetPoint("TOPRIGHT", -3, -3)
+      row.dot:Show()
+    elseif conv.unread > 0 then
+      row.dot:SetVertexColor(H(th.accent))
+      row.dot:ClearAllPoints()
+      row.dot:SetPoint("TOPRIGHT", -3, -3)
+      row.dot:Show()
+    else
+      row.dot:Hide()
+    end
+  end
+end
+
+local function Position(c)
+  return cfg.order[c.key] or c.order
+end
+
+-- Conversations of one group in the order shown (the user's order first).
+function ns.GroupList(group, includeHidden)
+  local list = {}
+  for _, c in pairs(ns.convs) do
+    if c.group == group and (includeHidden or not cfg.hidden[c.key]) then list[#list + 1] = c end
+  end
+  table.sort(list, function(a, b)
+    local pa, pb = Position(a), Position(b)
+    if pa ~= pb then return pa < pb end
+    return a.key < b.key
+  end)
+  return list
+end
+
+-- Move one channel up (-1) or down (+1) within its group.
+function ns.MoveConv(key, delta)
+  local conv = ns.convs[key]
+  if not conv then return end
+  local list = ns.GroupList(conv.group, true)
+  for i, c in ipairs(list) do
+    if c.key == key then
+      local j = i + delta
+      if j < 1 or j > #list then return end
+      list[i], list[j] = list[j], list[i]
+      break
+    end
+  end
+  local order = {}
+  for k, v in pairs(cfg.order) do order[k] = v end
+  for i, c in ipairs(list) do order[c.key] = i - 1000 end   -- chosen positions sort before new channels
+  ns.Set("order", order)
+  ns.RefreshRail()
+end
+
+-- Hide a channel from the list (its messages are still collected and saved).
+function ns.SetHidden(key, hide)
+  if hide then
+    local left = 0
+    for _, g in ipairs(ns.GROUP_ORDER) do left = left + #ns.GroupList(g) end
+    if left <= 1 then return end                 -- never hide the last one
+  end
+  ns.SetEntry("hidden", key, hide or nil)
+  local conv = ns.convs[key]
+  if conv then conv.unread, conv.mention = 0, 0 end
+  if hide and W.selected[key] then
+    if ns.SelectedCount() > 1 then
+      ns.ToggleSelected(key)
+    else
+      for _, g in ipairs(ns.GROUP_ORDER) do
+        local first = ns.GroupList(g)[1]
+        if first then ns.SetActive(first.key); break end
+      end
+    end
+  end
+  ns.RefreshRail()
+end
+
+local LayoutSMF      -- defined below; the pane's width moves the message frame
+
+-- Widen the open channel list so the longest name fits (never narrower than usual,
+-- never so wide that it crowds the chat). The count's space is always kept, so the
+-- width doesn't change when unread numbers come and go.
+local function FitRail(items)
+  if not W.railOpen then return end
+  if not W.measure then
+    W.measure = RailFS(W.rail, 12, "dim")
+    W.measure:Hide()
+  end
+  local m, widest = W.measure, 0
+  for _, it in ipairs(items) do
+    local c = it.conv
+    if c then
+      m:SetText(format("%s  %s", c.tag, c.label))
+      local w = (m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth()
+      widest = max(widest, w)
+    end
+  end
+  local cap = min(RAIL_MAX, floor((W.win:GetWidth() or cfg.width) * 0.45))
+  local width = max(RAIL_OPEN, min(cap, floor(widest + 0.5) + 51))   -- 22 left, 26 count, 3 spare
+  if width ~= W.railW then
+    W.railW = width
+    W.rail:SetWidth(width)
+    LayoutSMF()
+  end
+end
+
+function ns.RefreshRail()
+  if not W.rail then return end
+  local items = {}
+  for _, g in ipairs(ns.GROUP_ORDER) do
+    local list = ns.GroupList(g)
+    if #list > 0 then
+      if W.railOpen then items[#items + 1] = { header = g } end
+      for _, c in ipairs(list) do items[#items + 1] = { conv = c } end
+    end
+  end
+  W.railItems = #items
+  FitRail(items)
+  local avail = (W.win:GetHeight() or 200) - HEAD_H - COMP_H - 4
+  W.railOffset = max(0, min(W.railOffset, max(0, #items - 1)))
+  local y, rowUsed, groupUsed = 4, 0, 0
+  for idx = W.railOffset + 1, #items do
+    local it = items[idx]
+    local h = it.header and GROUP_H or ROW_H
+    if y + h > avail then break end
+    if it.header then
+      groupUsed = groupUsed + 1
+      local fs = GetGroupLabel(groupUsed)
+      fs:ClearAllPoints()
+      fs:SetPoint("TOPLEFT", W.rail, "TOPLEFT", 8, -(y + 3))
+      fs:SetText(it.header:upper())
+      fs:Show()
+    else
+      rowUsed = rowUsed + 1
+      local row = GetRow(rowUsed)
+      row:ClearAllPoints()
+      row:SetPoint("TOPLEFT", W.rail, "TOPLEFT", 0, -y)
+      row:SetPoint("TOPRIGHT", W.rail, "TOPRIGHT", -1, -y)
+      FillRow(row, it.conv)
+      row:Show()
+    end
+    y = y + h
+  end
+  for i = rowUsed + 1, #W.rows do
+    W.rows[i].conv = nil
+    W.rows[i]:Hide()
+  end
+  for i = groupUsed + 1, #W.groupLabels do W.groupLabels[i]:Hide() end
+  -- keep colours of group labels current
+  local th = ns.Theme()
+  for i = 1, groupUsed do W.groupLabels[i]:SetTextColor(H(th.faint)) end
+end
+
+function ns.MarkRailDirty()
+  W.railDirty = true
+end
+
+ns.OnConvListChanged = function()
+  W.railDirty = true
+  W.listChanged = true
+  -- a selected channel came back (or dropped out): re-evaluate where the input line sends
+  local sig = ""
+  for k in pairs(W.selected or {}) do
+    local c = ns.convs[k]
+    if c and c.unavailable then sig = sig .. k .. ";" end
+  end
+  if sig ~= W.lostSig then
+    W.lostSig = sig
+    W.sendDirty = true
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Layout: rail width, message frame, minimize, members
+-- ---------------------------------------------------------------------------
+function LayoutSMF()
+  local smf, win = W.smf, W.win
+  smf:ClearAllPoints()
+  smf:SetPoint("TOPLEFT", win, "TOPLEFT", W.railW + 8, -(HEAD_H + 4))
+  smf:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -8, COMP_H + 4)
+end
+
+-- ---------------------------------------------------------------------------
+-- Member drawer: rolls out from the side of the window; the chat keeps its size.
+-- It goes to the right, or to the left when there is no room on the right.
+-- ---------------------------------------------------------------------------
+local function DrawerSide()
+  local right, screen = W.win:GetRight(), UIParent:GetRight()
+  if right and screen and right + MEMBERS_W + TAB_W > screen then return "LEFT" end
+  return "RIGHT"
+end
+
+local function PlaceDrawer()
+  local win, mem, tab = W.win, W.members, W.sideTab
+  local cur = W.drawerCur or 0
+  local side = DrawerSide()
+  mem:ClearAllPoints()
+  tab:ClearAllPoints()
+  if side == "RIGHT" then
+    mem:SetPoint("TOPLEFT", win, "TOPRIGHT", 0, 0)
+    mem:SetPoint("BOTTOMLEFT", win, "BOTTOMRIGHT", 0, 0)
+    tab:SetPoint("TOPLEFT", win, "TOPRIGHT", cur, -(HEAD_H + 6))
+    tab.fs:SetText(W.membersShown and "<" or ">")
+  else
+    mem:SetPoint("TOPRIGHT", win, "TOPLEFT", 0, 0)
+    mem:SetPoint("BOTTOMRIGHT", win, "BOTTOMLEFT", 0, 0)
+    tab:SetPoint("TOPRIGHT", win, "TOPLEFT", -cur, -(HEAD_H + 6))
+    tab.fs:SetText(W.membersShown and ">" or "<")
+  end
+  mem:SetWidth(max(1, cur))
+  mem:SetShown(cur > 0 and not W.minimized)
+  tab:SetShown(not W.minimized)
+end
+
+local function AnimateDrawer(dt)
+  local target = W.membersShown and MEMBERS_W or 0
+  local cur = W.drawerCur or 0
+  if cur == target then return end
+  local step = dt * MEMBERS_W * 6
+  if cur < target then cur = min(target, cur + step) else cur = max(target, cur - step) end
+  W.drawerCur = cur
+  PlaceDrawer()
+end
+
+-- Room taken beside the window on the given side (used to place the settings panel).
+function ns.SideInset(side)
+  if W.minimized or DrawerSide() ~= side then return 0 end
+  return TAB_W + (W.membersShown and MEMBERS_W or 0)
+end
+
+local function ApplyRail()
+  W.railW = W.railOpen and RAIL_OPEN or RAIL_CLOSED
+  W.rail:SetWidth(W.railW)
+  W.btnRail.fs:SetText(W.railOpen and "<" or ">")
+  LayoutSMF()
+  ns.RefreshRail()
+end
+
+-- user = true: the user pressed the toggle (saved). Otherwise it is the idle logic.
+function ns.SetRailOpen(open, user)
+  if user then
+    W.railAuto = false
+    ns.Set("rail", open)
+  end
+  W.railOpen = open
+  if W.win then ApplyRail() end
+end
+
+function ns.ToggleRail()
+  ns.SetRailOpen(not W.railOpen, true)
+end
+
+function ns.SetMembersShown(on, user)
+  W.membersShown = on and true or false
+  if user then ns.Set("members", W.membersShown) end
+  PlaceDrawer()
+  if W.membersShown then ns.RefreshMembers() end
+  if ns.PlaceSettings then ns.PlaceSettings() end
+end
+
+function ns.ApplyLock()
+  if W.grip then W.grip:SetShown(not cfg.locked and not W.minimized) end
+end
+
+function ns.SetMinimized(on, user)
+  W.minimized = on
+  if user then ns.Set("minimized", on) end
+  if on then
+    W.rail:Hide(); W.comp:Hide(); W.smf:Hide()
+    W.win:SetHeight(HEAD_H)
+    W.btnMin.fs:SetText("+")
+  else
+    W.rail:Show(); W.comp:Show(); W.smf:Show()
+    W.win:SetHeight(cfg.height)
+    W.btnMin.fs:SetText("_")
+    ns.RefreshRail()
+  end
+  ns.ApplyLock()
+  PlaceDrawer()
+end
+
+function ns.SelectedCount()
+  local n = 0
+  for _ in pairs(W.selected) do n = n + 1 end
+  return n
+end
+
+function ns.UpdateHeader()
+  local conv = ns.convs[W.active]
+  if not conv then
+    W.title:SetText("")
+    W.topic:SetText("")
+    return
+  end
+  local count = ns.SelectedCount()
+  if count > 1 then
+    local names = {}
+    for key in pairs(W.selected) do
+      local c = ns.convs[key]
+      if c then names[#names + 1] = c end
+    end
+    table.sort(names, function(a, b)
+      if a.group ~= b.group then return a.group < b.group end
+      if a.order ~= b.order then return a.order < b.order end
+      return a.key < b.key
+    end)
+    local labels = {}
+    for i = 1, min(3, #names) do labels[i] = names[i].label end
+    local title = table.concat(labels, " + ")
+    if #names > 3 then title = title .. " +" .. (#names - 3) end
+    W.title:SetText(title)
+    W.topic:SetText(count .. " channels together. Click a channel on its own to go back to one.")
+    return
+  end
+  W.title:SetText(conv.label)
+  W.topic:SetText(conv.topic or "")
+end
+
+-- ---------------------------------------------------------------------------
+-- Active conversation
+-- ---------------------------------------------------------------------------
+-- Show exactly one conversation. auto = chosen by the addon (not the user).
+function ns.SetActive(key, auto)
+  local conv = ns.convs[key]
+  if not conv or not W.win then return end
+  if not auto then W.userPicked = true end
+  for k in pairs(W.selected) do
+    local c = ns.convs[k]
+    if c then c.newFrom = nil end
+  end
+  wipe(W.selected)
+  W.selected[key] = true
+  W.active = key
+  if conv.unread > 0 then
+    conv.newFrom = max(1, #conv.history - conv.unread + 1)
+  else
+    conv.newFrom = nil
+  end
+  conv.unread = 0
+  conv.mention = 0
+  ns.UpdateHeader()
+  ns.RenderAll()
+  ns.MarkRailDirty()
+  ns.ApplySendTarget()
+  if not auto then ns.SaveSelection() end
+  if W.membersShown then ns.RefreshMembers() end
+end
+
+-- What the user picked is remembered (per character) and restored at login.
+function ns.SaveSelection()
+  local keys = {}
+  for k in pairs(W.selected) do keys[#keys + 1] = k end
+  table.sort(keys)
+  if #keys > 0 then ns.SelectionSave(W.active, keys) end
+end
+
+-- Put the remembered selection back. Channels can join a moment after login, so this
+-- waits until every saved conversation exists; final = use whatever exists now.
+-- interim = show the saved channels that already exist right now, and keep waiting for the rest.
+function ns.RestoreSelection(final, interim)
+  local sel = W.pendingSel
+  if not sel then return false end
+  if W.userPicked or not W.win then W.pendingSel = nil; return false end
+  -- A saved channel we are not in right now (Trade outside a city) still comes back, greyed out
+  -- and selected; it lights up again when the channel is joined. Old saves used "ch2"-style keys.
+  local function Resolve(k)
+    k = ns.CanonKey(k)
+    if ns.convs[k] then return k end
+    local n = k:match("^ch(%d+)$")
+    if n then
+      for ck, c in pairs(ns.convs) do
+        if c.chIndex == tonumber(n) then return ck end
+      end
+      return nil
+    end
+    if k:find("^ch:") then
+      local meta = ns.Arch().convs[k]
+      ns.ChannelPlaceholder(k, meta and meta.label, meta and tonumber(meta.idx))
+      return k
+    end
+    return nil
+  end
+  for i = #sel.keys, 1, -1 do
+    if cfg.hidden[sel.keys[i]] then table.remove(sel.keys, i) end
+  end
+  local keys, seen, map = {}, {}, {}
+  for _, k in ipairs(sel.keys) do
+    local rk = Resolve(k)
+    map[k] = rk
+    if rk and not seen[rk] then seen[rk] = true; keys[#keys + 1] = rk end
+  end
+  sel.active = map[sel.active] or sel.active
+  if #keys == 0 then
+    if final then W.pendingSel = nil end
+    return false
+  end
+  if #keys < #sel.keys and not final and not interim then return false end
+  local complete = #keys == #sel.keys or final
+  wipe(W.selected)
+  for _, k in ipairs(keys) do
+    W.selected[k] = true
+    local c = ns.convs[k]
+    c.unread, c.mention, c.newFrom = 0, 0, nil
+  end
+  W.active = ns.convs[sel.active] and sel.active or keys[1]
+  if complete then
+    W.userPicked = true
+    W.pendingSel = nil
+  end
+  ns.UpdateHeader()
+  ns.RenderAll()
+  ns.MarkRailDirty()
+  ns.ApplySendTarget()
+  if W.membersShown then ns.RefreshMembers() end
+  return true
+end
+
+-- Add / remove one conversation from the combined view (never removes the last one).
+function ns.ToggleSelected(key)
+  local conv = ns.convs[key]
+  if not conv or not W.win then return end
+  W.userPicked = true
+  if W.selected[key] then
+    if ns.SelectedCount() <= 1 then return end
+    W.selected[key] = nil
+    if W.active == key then W.active = next(W.selected) end
+  else
+    W.selected[key] = true
+    W.active = key
+    conv.unread = 0
+    conv.mention = 0
+  end
+  for k in pairs(W.selected) do
+    local c = ns.convs[k]
+    if c then c.newFrom = nil end
+  end
+  ns.UpdateHeader()
+  ns.RenderAll()
+  ns.MarkRailDirty()
+  ns.ApplySendTarget()
+  ns.SaveSelection()
+  if W.membersShown then ns.RefreshMembers() end
+end
+
+-- First start: Guild when the character has one, otherwise System. Re-checked as
+-- guild info arrives, until the user picks something themselves.
+function ns.MaybeDefaultGuild()
+  if W.win and not W.userPicked and not W.pendingSel and W.active == "system" and ns.convs["guild"] then
+    ns.SetActive("guild", true)
+  end
+end
+
+ns.OnConvClosed = function(key)
+  if W.selected[key] then
+    W.selected[key] = nil
+    if W.active == key then W.active = next(W.selected) end
+    if not W.active then
+      ns.SetActive(ns.convs["system"] and "system" or next(ns.convs), true)
+    else
+      ns.UpdateHeader()
+      ns.RenderAll()
+      ns.ApplySendTarget()
+    end
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Members panel
+-- ---------------------------------------------------------------------------
+-- A name in the list; clicking it opens the input line as a whisper to them.
+local function MemberRow(i)
+  local row = W.memberRows[i]
+  if row then return row end
+  row = CreateFrame("Button", nil, W.members)
+  row:SetPoint("TOPLEFT", W.members, "TOPLEFT", 2, -(25 + (i - 1) * 15))
+  row:SetSize(MEMBERS_W - 4, 15)        -- fixed, so names don't reflow while the drawer rolls
+  row.fs = FS(row, 11, "text")
+  row.fs:SetPoint("LEFT", 6, 0)
+  row.fs:SetWidth(MEMBERS_W - 12)
+  row.fs:SetHeight(14)
+  row.fs:SetWordWrap(false)
+  row.hover = row:CreateTexture(nil, "HIGHLIGHT")
+  row.hover:SetAllPoints()
+  row.hover:SetColorTexture(1, 1, 1, 0.08)
+  row:SetScript("OnClick", function(self)
+    if self.who then ns.Safe(ns.StartWhisper, self.who, self.battleNet) end
+  end)
+  row:SetScript("OnEnter", function(self)
+    if not (self.who and cfg.channelTips) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(self.who)
+    GameTooltip:AddLine("Click to whisper", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  W.memberRows[i] = row
+  return row
+end
+
+local function UnitClassFile(unit)
+  if UnitClassBase then
+    local c = UnitClassBase(unit)
+    if type(c) == "string" and not issecret(c) then return c end
+  end
+  local _, c = UnitClass(unit)
+  if type(c) == "string" and not issecret(c) then return c end
+  return nil
+end
+
+function ns.RefreshMembers()
+  if not (W.members and W.membersShown) then return end
+  local conv = ns.convs[W.active]
+  local th = ns.Theme()
+  local lines, title = {}, "RECENT"
+  local cap = max(1, floor((W.members:GetHeight() - 28) / 15))
+  -- `who` is the name a whisper goes to, when it differs from the one shown
+  local function add(name, class, who, battleNet)
+    if #lines >= cap or type(name) ~= "string" or issecret(name) then return end
+    local icon = cfg.showIcon and ns.ClassIcon(class, 12) or ""
+    if icon ~= "" then icon = icon .. " " end
+    who = who or name
+    if who == ns.myName then who = nil end        -- not yourself
+    lines[#lines + 1] = {
+      text = format("%s|cff%s%s|r", icon, ns.ClassHex(class) or th.text, name),
+      who = who, battleNet = battleNet,
+    }
+  end
+  local key = conv and conv.key
+  if key == "party" or key == "raid" or key == "instance" then
+    title = "GROUP"
+    if IsInRaid and IsInRaid() then
+      for i = 1, GetNumGroupMembers() do
+        local u = "raid" .. i
+        if UnitExists(u) then add((ns.UnitFull(u)), UnitClassFile(u)) end
+      end
+    else
+      add((ns.UnitFull("player")), UnitClassFile("player"))
+      for i = 1, 4 do
+        local u = "party" .. i
+        if UnitExists(u) then add((ns.UnitFull(u)), UnitClassFile(u)) end
+      end
+    end
+  elseif key == "guild" or key == "officer" then
+    title = "ONLINE"
+    if GetNumGuildMembers and GetGuildRosterInfo then
+      local total = GetNumGuildMembers()
+      for i = 1, total do
+        if #lines >= cap then break end
+        local name, _, _, _, _, _, _, _, online, _, classFile = GetGuildRosterInfo(i)
+        if online and type(name) == "string" and not issecret(name) then
+          -- Forever's roster name is already "First Last"; retail names carry "-Realm"
+          add(ns.IS_FOREVER and name or (name:match("^([^-]+)") or name), classFile, name)
+        end
+      end
+    end
+  elseif conv then
+    local seen, h = {}, conv.history
+    for i = #h, max(1, #h - 80), -1 do
+      local r = h[i]
+      if r.kind == "speech" and r.author and not seen[r.author] then
+        seen[r.author] = true
+        add(r.author, r.class, nil, r.etype == "BN_WHISPER")
+      end
+    end
+  end
+  W.membersTitle:SetText(title)
+  for i = 1, #lines do
+    local row, line = MemberRow(i), lines[i]
+    row.who, row.battleNet = line.who, line.battleNet
+    row.hover:SetAlpha(line.who and 1 or 0)
+    row.fs:SetText(line.text)
+    row:Show()
+  end
+  for i = #lines + 1, #W.memberRows do W.memberRows[i]:Hide() end
+end
+
+-- ---------------------------------------------------------------------------
+-- Toasts
+-- ---------------------------------------------------------------------------
+local TOAST_H, TOAST_MAX = 36, 3
+
+local function ToastReflow()
+  for slot = 1, #W.toasts do
+    local t = W.toasts[#W.toasts - slot + 1]   -- newest sits lowest
+    t:ClearAllPoints()
+    t:SetPoint("BOTTOMLEFT", W.win, "TOPLEFT", 0, 4 + (slot - 1) * (TOAST_H + 4))
+  end
+end
+
+local function ToastRemove(t)
+  for i = #W.toasts, 1, -1 do
+    if W.toasts[i] == t then table.remove(W.toasts, i) end
+  end
+  t:Hide()
+  t.expire = nil
+  W.toastPool[#W.toastPool + 1] = t
+  ToastReflow()
+end
+
+local function ToastColors(t)
+  local th = ns.Theme()
+  local r, g, b = H(th.win)
+  t.bg:SetColorTexture(r, g, b, 0.97)
+  t.title:SetTextColor(H(th.text))
+  t.body:SetTextColor(H(th.dim))
+end
+
+local function GetToast()
+  local t = table.remove(W.toastPool)
+  if t then return t end
+  t = CreateFrame("Button", nil, UIParent)
+  t:SetSize(max(260, min(360, cfg.width - 20)), TOAST_H)
+  t:SetFrameStrata("HIGH")
+  t:SetClampedToScreen(true)
+  t.bg = t:CreateTexture(nil, "BACKGROUND")
+  t.bg:SetAllPoints()
+  t.stripe = t:CreateTexture(nil, "ARTWORK")
+  t.stripe:SetPoint("TOPLEFT")
+  t.stripe:SetPoint("BOTTOMLEFT")
+  t.stripe:SetWidth(3)
+  t.title = FS(t, 12, "text", "")
+  t.title:SetPoint("TOPLEFT", 10, -5)
+  t.title:SetPoint("RIGHT", -6, 0)
+  t.title:SetWordWrap(false)
+  t.body = FS(t, 11, "dim", "")
+  t.body:SetPoint("TOPLEFT", t.title, "BOTTOMLEFT", 0, -2)
+  t.body:SetPoint("RIGHT", -6, 0)
+  t.body:SetWordWrap(false)
+  t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  t:SetScript("OnClick", function(self, button)
+    local key = self.convKey
+    ToastRemove(self)
+    if button == "LeftButton" and key and ns.convs[key] then
+      if W.minimized then ns.SetMinimized(false, true) end
+      ns.SetActive(key)
+      ns.Wake()
+    end
+  end)
+  return t
+end
+
+function ns.Toast(title, text, convKey, color)
+  if not W.win then return end
+  while #W.toasts >= TOAST_MAX do ToastRemove(W.toasts[1]) end
+  local t = GetToast()
+  W.toasts[#W.toasts + 1] = t
+  t.convKey = convKey
+  t.title:SetText(title)
+  t.body:SetText(StripEscapes(text or ""))
+  local c = color or { 1, 1, 1 }
+  t.stripe:SetColorTexture(c[1], c[2], c[3], 1)
+  ToastColors(t)
+  t:SetAlpha(1)
+  t:Show()
+  local sec = cfg.toastSec
+  t.expire = (sec and sec > 0) and (GetTime() + sec) or nil
+  ToastReflow()
+end
+
+local function ToastTick()
+  local now = GetTime()
+  for i = #W.toasts, 1, -1 do
+    local t = W.toasts[i]
+    if t.expire then
+      local left = t.expire - now
+      if left <= 0 then
+        ToastRemove(t)
+      elseif left < 0.5 then
+        t:SetAlpha(left / 0.5)
+      end
+    end
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Records arriving from the bridge
+-- ---------------------------------------------------------------------------
+ns.OnRecord = function(conv, rec)
+  if not W.win or conv.key == "hidden" then return end
+  local active = W.selected[conv.key] and true or false
+  local isWhisper = conv.key:find("^w:") ~= nil or conv.key == "whisperx"
+  if cfg.hidden[conv.key] then return end     -- hidden channels: no counts, pop-ups or wake-ups
+  if active then
+    ns.RenderAppend(rec)
+  elseif not rec.old then
+    conv.unread = conv.unread + 1
+    if rec.mention or (isWhisper and not rec.mine) then conv.mention = conv.mention + 1 end
+  end
+  W.railDirty = true
+
+  if rec.old or rec.mine then return end
+  if cfg.wakeOnMessage and not conv.feed then ns.Wake() end
+
+  local visible = active and not W.idle and not W.minimized
+  if ns.Alert then ns.Safe(ns.Alert, conv, rec, visible, isWhisper) end
+end
+
+-- ---------------------------------------------------------------------------
+-- Stock chat: hide visuals (alpha + mouse only), keep the edit box
+-- ---------------------------------------------------------------------------
+local STOCK_EXTRA = {
+  "GeneralDockManager", "ChatFrameMenuButton", "ChatFrameChannelButton",
+  "ChatFrameToggleVoiceDeafenButton", "ChatFrameToggleVoiceMuteButton",
+}
+
+local function WindowCount()
+  return _G.NUM_CHAT_WINDOWS or 10
+end
+
+function ns.HideStock(on)
+  local a = on and 0 or 1
+  for i = 1, WindowCount() do
+    local cf = _G["ChatFrame" .. i]
+    if cf then
+      pcall(function()
+        cf:SetAlpha(a)
+        cf:EnableMouse(not on)
+        cf:EnableMouseWheel(not on)
+        local tab = _G["ChatFrame" .. i .. "Tab"]
+        if tab then tab:SetAlpha(a); tab:EnableMouse(not on) end
+        local bf = cf.ButtonFrame or _G["ChatFrame" .. i .. "ButtonFrame"]
+        if bf then
+          if bf.EnableMouse then bf:EnableMouse(not on) end
+          for _, ch in ipairs({ bf:GetChildren() }) do
+            if ch.EnableMouse then ch:EnableMouse(not on) end
+          end
+        end
+        local sb = cf.ScrollBar
+        if sb and sb.EnableMouse then sb:EnableMouse(not on) end
+        local eb = _G["ChatFrame" .. i .. "EditBox"]
+        if eb and eb.SetIgnoreParentAlpha then eb:SetIgnoreParentAlpha(on and true or false) end
+      end)
+    end
+  end
+  for _, n in ipairs(STOCK_EXTRA) do
+    local f = _G[n]
+    if f then
+      pcall(function()
+        f:SetAlpha(a)
+        if f.EnableMouse then f:EnableMouse(not on) end
+      end)
+    end
+  end
+  W.stockHidden = on and true or false
+end
+
+-- Blizzard re-applies some alphas on its own (tab flash, fades): keep them down.
+local function StockReapply()
+  if not W.stockHidden then return end
+  for i = 1, WindowCount() do
+    local cf = _G["ChatFrame" .. i]
+    if cf and cf:GetAlpha() > 0 then cf:SetAlpha(0) end
+    local tab = _G["ChatFrame" .. i .. "Tab"]
+    if tab and tab:GetAlpha() > 0 then tab:SetAlpha(0) end
+  end
+  local d = _G.GeneralDockManager
+  if d and d:GetAlpha() > 0 then d:SetAlpha(0) end
+end
+
+local EB_PARTS = { "Left", "Mid", "Right", "FocusLeft", "FocusMid", "FocusRight" }
+
+-- Seat Blizzard's own edit boxes on our composer (anchors + font). The only script
+-- hook on them is the key press in Recall.lua, so the secure chat code runs as stock.
+function ns.SetupEditBoxes()
+  for i = 1, WindowCount() do
+    local name = "ChatFrame" .. i .. "EditBox"
+    local eb = _G[name]
+    if eb then
+      pcall(function()
+        eb:ClearAllPoints()
+        eb:SetPoint("TOPLEFT", W.comp, "TOPLEFT", 8, -2)
+        eb:SetPoint("BOTTOMRIGHT", W.comp, "BOTTOMRIGHT", -8, 2)
+        eb:SetFrameStrata("HIGH")
+        for _, part in ipairs(EB_PARTS) do
+          local t = _G[name .. part]
+          if t then t:SetAlpha(0) end
+        end
+        if eb.focusLeft then eb.focusLeft:SetAlpha(0) end
+        if eb.focusMid then eb.focusMid:SetAlpha(0) end
+        if eb.focusRight then eb.focusRight:SetAlpha(0) end
+        eb:SetFont(FontPath(), cfg.fontSize, "")
+        if eb.SetTextInsets then eb:SetTextInsets(2, 2, 0, 0) end
+      end)
+      if ns.HookRecall then ns.Safe(ns.HookRecall, eb) end
+    end
+  end
+end
+
+local function ActiveEditBox()
+  local cf = _G.SELECTED_CHAT_FRAME or _G.DEFAULT_CHAT_FRAME
+  if not cf then return nil end
+  return cf.editBox or _G[cf:GetName() .. "EditBox"]
+end
+
+local function SetEditBoxAlpha(a)
+  for i = 1, WindowCount() do
+    local eb = _G["ChatFrame" .. i .. "EditBox"]
+    if eb then pcall(eb.SetAlpha, eb, a) end
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Where the input line sends
+--   one channel selected  -> that channel
+--   several selected      -> Say
+-- A "/g", "/p", "/2" ... command changes it (Blizzard's own sticky chat type does
+-- that); the new target is remembered for that selection and comes back whenever
+-- the same channels are selected again. Clicking the selected channel again resets
+-- it. Targets are plain strings: "SAY", "GUILD", "CHANNEL:2", "WHISPER:First Last".
+-- Only the edit box's own chat-type attributes are written (no hooks).
+-- ---------------------------------------------------------------------------
+local function SelectionSig()
+  local keys = {}
+  for k in pairs(W.selected) do keys[#keys + 1] = k end
+  table.sort(keys)
+  return table.concat(keys, "+")
+end
+
+local function TargetUsable(t)
+  local typ, arg = t:match("^([^:]+):?(.*)$")
+  if not typ then return false end
+  if typ == "SAY" or typ == "YELL" or typ == "EMOTE" then return true end
+  if typ == "PARTY" then return IsInGroup and IsInGroup() and true or false end
+  if typ == "RAID" then return IsInRaid and IsInRaid() and true or false end
+  if typ == "INSTANCE_CHAT" then
+    local cat = _G.LE_PARTY_CATEGORY_INSTANCE
+    return IsInGroup and cat and IsInGroup(cat) and true or false
+  end
+  if typ == "GUILD" or typ == "OFFICER" then return IsInGuild and IsInGuild() and true or false end
+  if typ == "CHANNEL" then
+    local id = GetChannelName and GetChannelName(tonumber(arg) or 0)
+    return type(id) == "number" and id > 0
+  end
+  if typ == "WHISPER" then return arg ~= "" end
+  return false
+end
+
+local TARGET_OF = {
+  say = "SAY", party = "PARTY", raid = "RAID", instance = "INSTANCE_CHAT", guild = "GUILD", officer = "OFFICER",
+}
+
+local function DefaultTarget()
+  if ns.SelectedCount() == 1 then
+    local conv = ns.convs[W.active]
+    local t
+    if conv then
+      t = TARGET_OF[conv.key]
+      if not t and conv.chIndex and not conv.unavailable then t = "CHANNEL:" .. conv.chIndex end
+      if not t and conv.isWhisper and conv.who then t = "WHISPER:" .. conv.who end
+    end
+    if t and TargetUsable(t) then return t end
+  end
+  return "SAY"
+end
+
+local function WantedTarget()
+  local mem = ns.SendGet(SelectionSig())
+  if mem and TargetUsable(mem) then return mem end
+  return DefaultTarget()
+end
+
+local function ReadTarget(eb)
+  local typ = eb:GetAttribute("stickyType") or eb:GetAttribute("chatType")
+  if type(typ) ~= "string" then return nil end
+  if typ == "CHANNEL" then return "CHANNEL:" .. tostring(eb:GetAttribute("channelTarget") or "") end
+  if typ == "WHISPER" then return "WHISPER:" .. tostring(eb:GetAttribute("tellTarget") or "") end
+  return typ
+end
+
+local function WriteTarget(eb, t)
+  local typ, arg = t:match("^([^:]+):?(.*)$")
+  eb:SetAttribute("chatType", typ)
+  eb:SetAttribute("stickyType", typ)
+  if typ == "CHANNEL" then eb:SetAttribute("channelTarget", tonumber(arg) or arg) end
+  if typ == "WHISPER" then eb:SetAttribute("tellTarget", arg) end
+  if _G.ChatEdit_UpdateHeader then ChatEdit_UpdateHeader(eb) end
+end
+
+local function ChatLocked()
+  local ci = _G.C_ChatInfo
+  if ci and ci.InChatMessagingLockdown then
+    local ok, locked = pcall(ci.InChatMessagingLockdown)
+    return ok and locked and true or false
+  end
+  return false
+end
+
+-- The selection changed (or was reset): write the wanted target on the next tick.
+function ns.ApplySendTarget()
+  W.sendDirty = true
+end
+
+function ns.ResetSend()
+  ns.SendSet(SelectionSig(), nil)
+  W.sendDirty = true
+end
+
+-- Open the input line addressed to someone. Anything already typed stays.
+function ns.StartWhisper(who, battleNet)
+  if ChatLocked() then
+    ns.Print("the game limits addon chat here. Type /w " .. who .. " instead.")
+    return
+  end
+  local eb = ActiveEditBox()
+  if not eb then return end
+  if not eb:HasFocus() then
+    local util = _G.ChatFrameUtil
+    if util and util.ActivateChat then
+      util.ActivateChat(eb)
+    elseif _G.ChatEdit_ActivateChat then
+      ChatEdit_ActivateChat(eb)
+    else
+      eb:Show()
+      eb:SetFocus()
+    end
+  end
+  eb:SetAttribute("chatType", battleNet and "BN_WHISPER" or "WHISPER")
+  eb:SetAttribute("tellTarget", who)
+  if eb.UpdateHeader then
+    eb:UpdateHeader()
+  elseif _G.ChatEdit_UpdateHeader then
+    ChatEdit_UpdateHeader(eb)
+  end
+end
+
+local function SendTick()
+  if not W.win then return end
+  if W.sendDirty then
+    if ChatLocked() then return end
+    local t = WantedTarget()
+    for i = 1, WindowCount() do
+      local eb = _G["ChatFrame" .. i .. "EditBox"]
+      if eb then pcall(WriteTarget, eb, t) end
+    end
+    W.sendApplied = t
+    W.sendDirty = false
+    return
+  end
+  -- Did the user change it (a "/g ..." message made Guild the sticky type)? Remember it.
+  local eb = ActiveEditBox()
+  if not eb or not W.sendApplied then return end
+  local ok, cur = pcall(ReadTarget, eb)
+  if ok and cur and cur ~= W.sendApplied then
+    W.sendApplied = cur
+    if cur == DefaultTarget() then ns.SendSet(SelectionSig(), nil) else ns.SendSet(SelectionSig(), cur) end
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Idle fade (chrome fades out and hides; text stays; channel list collapses)
+-- ---------------------------------------------------------------------------
+function ns.ApplyIdle(on)
+  if on == W.idle then return end
+  W.idle = on
+  if on then
+    W.alphaTarget = max(0, min(1, cfg.idleAlpha or 0))
+    W.win:EnableMouse(false)
+    W.smf:EnableMouse(false)
+    W.smf:EnableMouseWheel(false)
+    if cfg.idleCollapse and W.railOpen then
+      W.railAuto = true
+      ns.SetRailOpen(false, false)
+    end
+  else
+    W.alphaTarget = 1
+    W.chrome:Show()
+    W.win:EnableMouse(true)
+    W.smf:EnableMouse(true)
+    W.smf:EnableMouseWheel(true)
+    if W.railAuto then
+      W.railAuto = false
+      ns.SetRailOpen(true, false)
+    end
+  end
+end
+
+-- Live change of the idle opacity (settings slider).
+function ns.SetIdleAlpha(v)
+  ns.Set("idleAlpha", max(0, min(1, v)))
+  if W.idle then
+    W.alphaTarget = cfg.idleAlpha
+    if cfg.idleAlpha > 0 then W.chrome:Show() end
+  end
+end
+
+function ns.Wake()
+  W.idleFor = 0
+  if W.idle then ns.ApplyIdle(false) end
+end
+
+local function AnimateAlpha(dt)
+  if W.alphaCur == W.alphaTarget then return end
+  local step = dt * 4
+  if W.alphaCur < W.alphaTarget then
+    W.alphaCur = min(W.alphaTarget, W.alphaCur + step)
+  else
+    W.alphaCur = max(W.alphaTarget, W.alphaCur - step)
+  end
+  W.chrome:SetAlpha(W.alphaCur)
+  SetEditBoxAlpha(W.alphaCur)
+  if W.alphaCur <= 0 and W.alphaTarget <= 0 then W.chrome:Hide() end
+end
+
+local function IdleCheck(dt)
+  if not cfg.fade or W.minimized then
+    if W.idle then ns.Wake() end
+    W.idleFor = 0
+    return
+  end
+  local active = W.win:IsMouseOver()
+  if not active and ns.SettingsOpen and ns.SettingsOpen() then active = true end
+  if not active and ns.CopyOpen and ns.CopyOpen() then active = true end
+  if not active and W.chrome:IsShown() then
+    active = (W.members:IsShown() and W.members:IsMouseOver()) or (W.sideTab:IsShown() and W.sideTab:IsMouseOver())
+  end
+  if not active then
+    local focus = _G.ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    if focus and focus.HasFocus and focus:HasFocus() then active = true end
+  end
+  if not active and _G.DropDownList1 and DropDownList1:IsShown() and DropDownList1:IsMouseOver() then active = true end
+  if active then
+    W.idleFor = 0
+    if W.idle then ns.ApplyIdle(false) end
+  else
+    W.idleFor = (W.idleFor or 0) + dt
+    if not W.idle and W.idleFor >= cfg.fadeDelay then ns.ApplyIdle(true) end
+  end
+end
+
+local function Tick(self, dt)
+  AnimateAlpha(dt)
+  AnimateDrawer(dt)
+  if #W.toasts > 0 then ToastTick() end
+  W.acc = (W.acc or 0) + dt
+  if W.acc < 0.1 then return end
+  local d = W.acc
+  W.acc = 0
+  W.slow = (W.slow or 0) + d
+
+  if W.railDirty then
+    W.railDirty = false
+    ns.RefreshRail()
+    if W.membersShown then ns.RefreshMembers() end
+  end
+  if W.listChanged then
+    W.listChanged = false
+    if ns.SettingsOpen and ns.SettingsOpen() then ns.RefreshSettings() end
+  end
+  IdleCheck(d)
+  ns.Safe(SendTick)
+
+  -- the chat area changed width (resize, channel list): redraw the lines to fit
+  if (cfg.separator == "line" or cfg.separator == "name") and W.smf:IsShown()
+      and math.abs((W.smf:GetWidth() or 0) - (W.ruleWidth or 0)) > 1 then
+    local scroll = W.smf:GetScrollOffset()
+    ns.RenderAll()
+    W.smf:SetScrollOffset(scroll or 0)
+  end
+
+  if W.smf:IsShown() then
+    local scrolled = (W.smf:GetScrollOffset() or 0) > 0
+    W.jump:SetShown(scrolled and not W.idle)
+  end
+  local eb = ActiveEditBox()
+  W.placeholder:SetShown(not (eb and eb:IsShown()) and not W.idle and not W.minimized)
+
+  if W.slow >= 1 then
+    W.slow = 0
+    StockReapply()
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Theme / settings application
+-- ---------------------------------------------------------------------------
+function ns.ApplyTheme()
+  if not W.win then return end
+  ns.ClearIconCache()
+  ApplyColors()
+  local th = ns.Theme()
+  W.jumpBg:SetColorTexture(H(th.accent))
+  W.jumpBg:SetAlpha(0.85)
+  W.gearTex:SetVertexColor(H(th.dim))
+  W.copyTex:SetVertexColor(H(th.dim))
+  if ns.RefreshSettings then ns.RefreshSettings() end
+  for _, t in ipairs(W.toasts) do ToastColors(t) end
+  W.placeholder:SetTextColor(H(th.faint))
+  ns.RefreshRail()
+  ns.UpdateHeader()
+  ns.RenderAll()
+  if W.membersShown then ns.RefreshMembers() end
+end
+
+function ns.ApplyFont()
+  if not W.smf then return end
+  local path = FontPath()
+  for _, e in ipairs(fsTargets) do
+    local _, size, flags = e.fs:GetFont()
+    if size and not e.fs.keepFont then e.fs:SetFont(path, size, flags or "") end
+  end
+  W.smf:SetFont(path, cfg.fontSize, "")
+  ns.SetupEditBoxes()
+end
+
+-- ---------------------------------------------------------------------------
+-- Build
+-- ---------------------------------------------------------------------------
+local function SavePosition()
+  local win = W.win
+  local l, b = win:GetLeft(), win:GetBottom()
+  if not (l and b) then return end
+  win:ClearAllPoints()
+  win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l, b)
+  ns.Set("x", floor(l * 10 + 0.5) / 10)
+  ns.Set("y", floor(b * 10 + 0.5) / 10)
+end
+
+function ns.BuildWindow()
+  if W.win then return end
+  W.rows, W.groupLabels, W.memberRows, W.toastPool = {}, {}, {}, {}
+
+  local win = CreateFrame("Frame", "BlizzcordWindow", UIParent)
+  W.win = win
+  win:SetSize(cfg.width, cfg.height)
+  win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", cfg.x, cfg.y)
+  win:SetFrameStrata("MEDIUM")
+  win:SetFrameLevel(20)
+  win:SetMovable(true)
+  win:SetResizable(true)
+  win:SetClampedToScreen(true)
+  if win.SetResizeBounds then
+    win:SetResizeBounds(380, 150, 1000, 800)
+  elseif win.SetMinResize then
+    win:SetMinResize(380, 150)
+  end
+  win:EnableMouse(true)
+
+  local chrome = CreateFrame("Frame", nil, win)
+  W.chrome = chrome
+  chrome:SetAllPoints(win)
+  chrome:SetFrameLevel(win:GetFrameLevel() + 1)
+  local bg = chrome:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  RegTex(bg, "win")
+  MakeBorder(chrome)
+
+  -- header -----------------------------------------------------------------
+  local head = CreateFrame("Frame", nil, chrome)
+  W.head = head
+  head:SetPoint("TOPLEFT")
+  head:SetPoint("TOPRIGHT")
+  head:SetHeight(HEAD_H)
+  local hbg = head:CreateTexture(nil, "BACKGROUND")
+  hbg:SetAllPoints()
+  RegTex(hbg, "head")
+  local hsep = head:CreateTexture(nil, "BORDER")
+  hsep:SetPoint("BOTTOMLEFT")
+  hsep:SetPoint("BOTTOMRIGHT")
+  hsep:SetHeight(1)
+  RegTex(hsep, "sep")
+  head:EnableMouse(true)
+  head:RegisterForDrag("LeftButton")
+  head:SetScript("OnDragStart", function()
+    if not cfg.locked then win:StartMoving() end
+  end)
+  head:SetScript("OnDragStop", function()
+    win:StopMovingOrSizing()
+    SavePosition()
+    PlaceDrawer()
+  end)
+
+  W.btnRail = MiniButton(head, "<", 20, 18, function() ns.ToggleRail() end, "Show / hide the channel list")
+  W.btnRail:SetPoint("LEFT", 3, 0)
+  W.btnMin = MiniButton(head, "_", 20, 18, function() ns.SetMinimized(not W.minimized, true) end, "Minimize")
+  W.btnMin:SetPoint("RIGHT", -3, 0)
+  -- icon buttons: our own baked icons, tinted to the theme
+  local function IconButton(file, size, tip, onClick)
+    local b = CreateFrame("Button", nil, head)
+    b:SetSize(20, 18)
+    b.hl = b:CreateTexture(nil, "BACKGROUND")
+    b.hl:SetAllPoints()
+    b.hl:Hide()
+    local tex = b:CreateTexture(nil, "ARTWORK")
+    tex:SetSize(size, size)
+    tex:SetPoint("CENTER")
+    tex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\" .. file)
+    b:SetScript("OnEnter", function(self)
+      local th = ns.Theme()
+      self.hl:SetColorTexture(unpack(th.hover))
+      self.hl:Show()
+      tex:SetVertexColor(H(th.text))
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText(tip)
+      GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function(self)
+      self.hl:Hide()
+      tex:SetVertexColor(H(ns.Theme().dim))
+      GameTooltip:Hide()
+    end)
+    b:SetScript("OnClick", onClick)
+    return b, tex
+  end
+
+  local copy
+  copy, W.copyTex = IconButton("copy.tga", 12, "Copy chat text", function() ns.ToggleCopy() end)
+  copy:SetPoint("RIGHT", W.btnMin, "LEFT", -2, 0)
+  W.btnSettings, W.gearTex = IconButton("gear.tga", 13, "Settings", function() ns.ToggleSettings() end)
+  W.btnSettings:SetPoint("RIGHT", copy, "LEFT", -2, 0)
+
+  W.title = FS(head, 13, "text", "")
+  W.title:SetPoint("LEFT", W.btnRail, "RIGHT", 6, 0)
+  W.title:SetHeight(16)
+  W.topic = FS(head, 11, "dim", "")
+  W.topic:SetPoint("LEFT", W.title, "RIGHT", 8, 0)
+  W.topic:SetPoint("RIGHT", W.btnSettings, "LEFT", -6, 0)
+  W.topic:SetHeight(14)
+  W.topic:SetWordWrap(false)
+
+  -- rail -------------------------------------------------------------------
+  local rail = CreateFrame("Frame", nil, chrome)
+  W.rail = rail
+  rail:SetPoint("TOPLEFT", head, "BOTTOMLEFT")
+  rail:SetPoint("BOTTOMLEFT", chrome, "BOTTOMLEFT", 0, COMP_H)
+  rail:SetWidth(RAIL_OPEN)
+  local rbg = rail:CreateTexture(nil, "BACKGROUND")
+  rbg:SetAllPoints()
+  RegTex(rbg, "rail")
+  local rsep = rail:CreateTexture(nil, "BORDER")
+  rsep:SetPoint("TOPRIGHT")
+  rsep:SetPoint("BOTTOMRIGHT")
+  rsep:SetWidth(1)
+  RegTex(rsep, "sep")
+  rail:EnableMouseWheel(true)
+  rail:SetScript("OnMouseWheel", function(_, delta)
+    W.railOffset = max(0, W.railOffset - (delta > 0 and 1 or -1))
+    ns.RefreshRail()
+  end)
+
+  -- composer slot ----------------------------------------------------------
+  local comp = CreateFrame("Frame", nil, chrome)
+  W.comp = comp
+  comp:SetPoint("BOTTOMLEFT")
+  comp:SetPoint("BOTTOMRIGHT")
+  comp:SetHeight(COMP_H)
+  local cbg = comp:CreateTexture(nil, "BACKGROUND")
+  cbg:SetAllPoints()
+  RegTex(cbg, "comp")
+  local csep = comp:CreateTexture(nil, "BORDER")
+  csep:SetPoint("TOPLEFT")
+  csep:SetPoint("TOPRIGHT")
+  csep:SetHeight(1)
+  RegTex(csep, "sep")
+  local inbg = comp:CreateTexture(nil, "BACKGROUND", nil, 1)
+  inbg:SetPoint("TOPLEFT", 6, -3)
+  inbg:SetPoint("BOTTOMRIGHT", -6, 3)
+  RegTex(inbg, "inbg")
+  W.placeholder = FS(comp, 12, "faint", "")
+  W.placeholder:SetPoint("LEFT", 14, 0)
+  W.placeholder:SetText("Press Enter to chat")
+
+  -- members ----------------------------------------------------------------
+  local mem = CreateFrame("Frame", nil, chrome)
+  W.members = mem
+  mem:SetClipsChildren(true)
+  mem:EnableMouse(true)
+  local mbg = mem:CreateTexture(nil, "BACKGROUND")
+  mbg:SetAllPoints()
+  RegTex(mbg, "win")
+  local mshade = mem:CreateTexture(nil, "BACKGROUND", nil, 1)
+  mshade:SetAllPoints()
+  RegTex(mshade, "rail")
+  MakeBorder(mem)
+  W.membersTitle = FS(mem, 9, "faint", "")
+  W.membersTitle:SetPoint("TOPLEFT", 8, -8)
+  mem:Hide()
+
+  local tab = CreateFrame("Button", nil, chrome)
+  W.sideTab = tab
+  tab:SetSize(TAB_W, 44)
+  local tbg = tab:CreateTexture(nil, "BACKGROUND")
+  tbg:SetAllPoints()
+  RegTex(tbg, "panel")
+  MakeBorder(tab)
+  tab.fs = FS(tab, 11, "dim")
+  tab.fs:SetPoint("CENTER")
+  tab.fs:SetJustifyH("CENTER")
+  tab:SetScript("OnClick", function() ns.SetMembersShown(not W.membersShown, true) end)
+  tab:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Members / recent speakers")
+    GameTooltip:Show()
+  end)
+  tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  -- resize grip ------------------------------------------------------------
+  local grip = CreateFrame("Button", nil, chrome)
+  W.grip = grip
+  grip:SetSize(14, 14)
+  grip:SetPoint("BOTTOMRIGHT", -1, 1)
+  grip:SetFrameLevel(chrome:GetFrameLevel() + 20)
+  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  grip:SetScript("OnMouseDown", function() win:StartSizing("BOTTOMRIGHT") end)
+  grip:SetScript("OnMouseUp", function()
+    win:StopMovingOrSizing()
+    ns.Set("width", floor(win:GetWidth() + 0.5))
+    ns.Set("height", floor(win:GetHeight() + 0.5))
+    SavePosition()
+    ns.RefreshRail()
+    PlaceDrawer()
+    if W.membersShown then ns.RefreshMembers() end
+  end)
+
+  -- message frame ----------------------------------------------------------
+  local smf = CreateFrame("ScrollingMessageFrame", "BlizzcordMessages", win)
+  W.smf = smf
+  smf:SetFrameLevel(win:GetFrameLevel() + 5)
+  smf:SetFading(false)
+  smf:SetMaxLines(700)
+  smf:SetFont(FontPath(), cfg.fontSize, "")
+  smf:SetShadowOffset(1, -1)
+  smf:SetShadowColor(0, 0, 0, 0.9)
+  smf:SetJustifyH("LEFT")
+  smf:SetIndentedWordWrap(true)
+  smf:SetSpacing(1)
+  smf:SetHyperlinksEnabled(true)
+  smf:EnableMouse(true)
+  smf:EnableMouseWheel(true)
+  smf:SetScript("OnMouseWheel", function(self, delta)
+    if IsShiftKeyDown() then
+      if delta > 0 then self:ScrollToTop() else self:ScrollToBottom() end
+    elseif IsControlKeyDown() then
+      if delta > 0 then self:PageUp() else self:PageDown() end
+    else
+      for _ = 1, 3 do
+        if delta > 0 then self:ScrollUp() else self:ScrollDown() end
+      end
+    end
+  end)
+  smf:SetScript("OnHyperlinkClick", function(_, link, text, button) LinkClick(link, text, button) end)
+  smf:SetScript("OnHyperlinkEnter", function(self, link, text) LinkEnter(self, link, text) end)
+  smf:SetScript("OnHyperlinkLeave", function() GameTooltip:Hide() end)
+
+  -- "jump to present" ------------------------------------------------------
+  local jump = CreateFrame("Button", nil, win)
+  W.jump = jump
+  jump:SetFrameLevel(smf:GetFrameLevel() + 5)
+  jump:SetSize(150, 18)
+  jump:SetPoint("BOTTOM", smf, "BOTTOM", 0, 4)
+  W.jumpBg = jump:CreateTexture(nil, "BACKGROUND")
+  W.jumpBg:SetAllPoints()
+  local jfs = FS(jump, 11, "text", "")
+  jfs:SetPoint("CENTER")
+  jfs:SetJustifyH("CENTER")
+  jfs:SetText("Jump to present")
+  jfs:SetTextColor(1, 1, 1)
+  jump:SetScript("OnClick", function() smf:ScrollToBottom() end)
+  jump:Hide()
+
+  win:SetScript("OnUpdate", Tick)
+
+  -- initial state ----------------------------------------------------------
+  W.railOpen = cfg.rail
+  W.membersShown = cfg.members
+  ApplyColors()
+  ApplyRail()
+  W.drawerCur = W.membersShown and MEMBERS_W or 0
+  LayoutSMF()
+  W.jumpBg:SetColorTexture(H(ns.Theme().accent))
+  W.jumpBg:SetAlpha(0.85)
+  W.placeholder:SetTextColor(H(ns.Theme().faint))
+  W.gearTex:SetVertexColor(H(ns.Theme().dim))
+  W.copyTex:SetVertexColor(H(ns.Theme().dim))
+  if cfg.minimized then ns.SetMinimized(true, false) end
+  ns.ApplyLock()
+  PlaceDrawer()
+end

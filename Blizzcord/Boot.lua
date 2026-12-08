@@ -1,0 +1,398 @@
+-- Blizzcord / Boot
+-- Load order, events, slash commands, the /blizzcord test generator.
+
+local ADDON, ns = ...
+local cfg = ns.cfg
+local W = ns.W
+local format = string.format
+
+-- ---------------------------------------------------------------------------
+-- Startup
+-- ---------------------------------------------------------------------------
+local booted = false
+
+local function Boot()
+  if booted then return end
+  booted = true
+  ns.RefreshIdentity()
+
+  local ok = ns.Safe(ns.BuildWindow)
+  if not ok then
+    ns.Print("the window failed to build; Blizzard's chat stays visible. Error: " .. tostring(ns.lastError))
+    return
+  end
+
+  ns.EnsureBaseline()                 -- conversations come back with their saved history
+  ns.Safe(ns.RestoreWhispers)         -- whisper tabs from earlier sessions
+  ns.Safe(ns.InstallBridges)
+  ns.RequestRoster()                  -- guild levels
+  ns.ScanGroup()
+
+  -- Blizzard's own edit box lives in our composer; IM style keeps it shown.
+  ns.Safe(ns.SetupEditBoxes)
+  if cfg.imStyle and GetCVar and SetCVar and GetCVar("chatStyle") ~= "im" and not InCombatLockdown() then
+    SetCVar("chatStyle", "im")
+    ns.Print("chat input style set to IM (the input line stays visible). Type /reload once to apply it.")
+  end
+
+  if cfg.hideStock then ns.Safe(ns.HideStock, true) end
+
+  -- Start on Guild when the character has a guild, otherwise on System.
+  -- The default is whatever was selected last time. Channels can join a moment after login, so
+  -- the ones that exist now show at once and the rest are added as they appear. Only a character
+  -- with nothing saved starts on Guild (System if it has no guild).
+  W.pendingSel = ns.SelectionLoad()
+  if not (W.pendingSel and ns.RestoreSelection(false, true)) then
+    ns.SetActive(ns.convs["guild"] and "guild" or "system", true)
+  end
+  C_Timer.After(10, function() ns.Safe(ns.RestoreSelection, true) end)
+  ns.ApplyTheme()
+  ns.Print(format("v%s loaded. /blizzcord for options. If something looks wrong: /blizzcord stock on brings Blizzard's chat back.", ns.VERSION))
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("ADDON_LOADED")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+ev:RegisterEvent("GROUP_ROSTER_UPDATE")
+ev:RegisterEvent("PLAYER_GUILD_UPDATE")
+ev:RegisterEvent("CHANNEL_UI_UPDATE")
+ev:RegisterEvent("UPDATE_CHAT_WINDOWS")
+ev:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")     -- joined / left a channel (Trade in a city)
+ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+ev:RegisterEvent("GUILD_ROSTER_UPDATE")
+ev:RegisterEvent("PLAYER_LEVEL_UP")
+ev:RegisterEvent("PLAYER_TARGET_CHANGED")
+ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+ev:SetScript("OnEvent", function(_, event, arg1)
+  if event == "ADDON_LOADED" then
+    if arg1 == ADDON then ns.LoadSaved() end
+  elseif event == "PLAYER_LOGIN" then
+    Boot()
+  elseif not booted then
+    return
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    ns.RefreshIdentity()
+    ns.Safe(ns.InstallBridges)
+    ns.EnsureBaseline()
+    ns.MaybeDefaultGuild()
+    -- late passes: some chat windows open a moment after login, guild info can arrive late
+    local function late()
+      ns.Safe(ns.InstallBridges); ns.EnsureBaseline(); ns.RestoreSelection(false)
+      ns.MaybeDefaultGuild(); ns.RequestRoster()
+    end
+    C_Timer.After(2, late)
+    C_Timer.After(6, late)
+  elseif event == "UPDATE_CHAT_WINDOWS" or event == "CHANNEL_UI_UPDATE" then
+    ns.Safe(ns.InstallBridges)
+    ns.EnsureBaseline()
+    ns.RestoreSelection(false)
+  elseif event == "CHAT_MSG_CHANNEL_NOTICE" or event == "ZONE_CHANGED_NEW_AREA" then
+    -- the channel list updates a moment after the notice / zone change
+    C_Timer.After(0.5, function()
+      ns.Safe(ns.EnsureBaseline)
+      ns.RestoreSelection(false)
+    end)
+  elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE" then
+    ns.EnsureBaseline()
+    ns.MaybeDefaultGuild()
+    if event == "GROUP_ROSTER_UPDATE" then pcall(ns.ScanGroup) end
+    if W.membersShown then W.railDirty = true end
+  elseif event == "GUILD_ROSTER_UPDATE" then
+    pcall(ns.ScanGuild)
+    if W.membersShown then W.railDirty = true end
+    ns.UpdateHeader()
+  elseif event == "PLAYER_LEVEL_UP" then
+    ns.RefreshIdentity()
+  elseif event == "PLAYER_TARGET_CHANGED" then
+    pcall(ns.NoteUnit, "target")
+  elseif event == "UPDATE_MOUSEOVER_UNIT" then
+    pcall(ns.NoteUnit, "mouseover")
+  end
+end)
+
+-- ---------------------------------------------------------------------------
+-- Clearing. This only empties the window;
+-- the saved history (BlizzcordHistory) is never touched and returns after /reload.
+-- ---------------------------------------------------------------------------
+function ns.ClearAll()
+  for _, c in pairs(ns.convs) do
+    c.history = {}
+    c.unread, c.mention, c.newFrom = 0, 0, nil
+  end
+  if W.smf then ns.RenderAll() end
+  ns.MarkRailDirty()
+end
+
+-- ---------------------------------------------------------------------------
+-- Test generator: fake lines through the same Ingest path real chat uses.
+-- ---------------------------------------------------------------------------
+local fakeID = 900000000
+
+local SURNAMES = {
+  Kalindra = "Voss", Brogan = "Ironhand", Thessaly = "Vane", Ragnok = "Stonefist", Vexa = "Nightbloom",
+  Aldric = "Hale", Syl = "Windrunner", Morwen = "Greenleaf", Nox = "Ashgrave",
+}
+
+local LEVELS = {
+  Kalindra = 60, Brogan = 34, Thessaly = 52, Ragnok = 60, Vexa = 47, Aldric = 29, Syl = 58, Morwen = 41, Nox = 60,
+}
+
+local function Fake(etype, who, class, text, idx, cname, r, g, b)
+  local first = who
+  -- WoW Forever characters have two names ("First Last")
+  if ns.IS_FOREVER then who = who .. ns.SEP .. (SURNAMES[who] or "Test") end
+  ns.NoteLevel(who, LEVELS[first] or 60)
+  ns.classByName[who] = class
+  local link = format("|Hplayer:%s:%d:%s|h[%s]|h", who, fakeID, etype, who)
+  local msg
+  if etype == "CHANNEL" then
+    msg = format("[%d. %s] %s: %s", idx, cname, link, text)
+  elseif etype == "GUILD" then
+    msg = format("[Guild] %s: %s", link, text)
+  elseif etype == "PARTY" then
+    msg = format("[Party] %s: %s", link, text)
+  elseif etype == "PARTY_LEADER" then
+    msg = format("[Party Leader] %s: %s", link, text)
+  elseif etype == "RAID" then
+    msg = format("[Raid] %s: %s", link, text)
+  elseif etype == "RAID_LEADER" then
+    msg = format("[Raid Leader] %s: %s", link, text)
+  elseif etype == "RAID_WARNING" then
+    msg = format("[Raid Warning] %s: %s", link, text)
+  elseif etype == "WHISPER" then
+    msg = format("%s whispers: %s", link, text)
+  elseif etype == "WHISPER_INFORM" then
+    msg = format("To %s: %s", link, text)      -- your side of a whisper
+  else
+    msg = format("%s says: %s", link, text)
+  end
+  fakeID = fakeID + 1
+  local args = { text, who, "", "", "", "", 0, idx or 0, cname or "", 0, fakeID, nil }
+  ns.Ingest(msg, r or 1, g or 1, b or 1, nil, "CHAT_MSG_" .. etype, args, false)
+end
+
+local ITEM = "|cff0070dd|Hitem:19019::::::::60:::::::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r"
+
+local TESTS = {}
+
+function TESTS.channels(me)
+  Fake("CHANNEL", "Kalindra", "MAGE", "WTS " .. ITEM .. " 500g or best offer", 2, "Trade", 1, 0.75, 0.75)
+  Fake("CHANNEL", "Brogan", "WARRIOR", "anyone seen the Deadmines entrance?", 1, "General", 1, 0.75, 0.75)
+  Fake("CHANNEL", "Brogan", "WARRIOR", "I keep getting lost in Westfall lol", 1, "General", 1, 0.75, 0.75)
+  Fake("CHANNEL", "Thessaly", "PRIEST", "it's by Moonbrook, follow the road south", 1, "General", 1, 0.75, 0.75)
+  Fake("GUILD", "Ragnok", "SHAMAN", "Deadmines night Friday 8pm, bring flasks", nil, nil, 0.25, 1, 0.25)
+  Fake("GUILD", "Vexa", "ROGUE", "I'm in, " .. me .. " you coming?", nil, nil, 0.25, 1, 0.25)
+end
+
+function TESTS.whisper()
+  Fake("WHISPER", "Kalindra", "MAGE", "hey, still have the Thunderfury link?", nil, nil, 1, 0.5, 1)
+  Fake("WHISPER_INFORM", "Kalindra", "MAGE", "yep, here: " .. ITEM, nil, nil, 1, 0.5, 1)
+  Fake("WHISPER", "Kalindra", "MAGE", "nice. would you take 450g?", nil, nil, 1, 0.5, 1)
+  Fake("WHISPER", "Kalindra", "MAGE", "I can meet you at the bank in Stormwind", nil, nil, 1, 0.5, 1)
+  Fake("WHISPER", "Syl", "HUNTER", "got room for one more tonight?", nil, nil, 1, 0.5, 1)
+end
+
+function TESTS.party(me)
+  Fake("PARTY_LEADER", "Aldric", "PALADIN", "everyone ready?", nil, nil, 0.46, 0.78, 1)
+  Fake("PARTY", "Syl", "HUNTER", "pet is on passive, who is the tank?", nil, nil, 0.67, 0.67, 1)
+  Fake("PARTY", "Morwen", "DRUID", "need to drink first", nil, nil, 0.67, 0.67, 1)
+  Fake("PARTY", "Morwen", "DRUID", "ok " .. me .. ", you pull when you like", nil, nil, 0.67, 0.67, 1)
+  Fake("PARTY", "Nox", "WARLOCK", "summoning at the stone", nil, nil, 0.67, 0.67, 1)
+  Fake("PARTY_LEADER", "Aldric", "PALADIN", "pulling in 5", nil, nil, 0.46, 0.78, 1)
+end
+
+function TESTS.raid(me)
+  Fake("RAID_LEADER", "Ragnok", "SHAMAN", "buffs and flasks now, pull in two minutes", nil, nil, 1, 0.28, 0.04)
+  Fake("RAID", "Vexa", "ROGUE", "can we get one more healthstone?", nil, nil, 1, 0.5, 0)
+  Fake("RAID", "Nox", "WARLOCK", "cookies are out", nil, nil, 1, 0.5, 0)
+  Fake("RAID", "Thessaly", "PRIEST", me .. " you're in group 3", nil, nil, 1, 0.5, 0)
+  Fake("RAID_WARNING", "Ragnok", "SHAMAN", "STACK ON THE TANK", nil, nil, 1, 0.28, 0)
+end
+
+local TEST_ORDER = { "channels", "whisper", "party", "raid" }
+
+local function RunTest(which)
+  which = (which or ""):lower()
+  if which ~= "" and not TESTS[which] then
+    ns.Print("usage: /blizzcord test   or   /blizzcord test whisper|party|raid|channels")
+    return
+  end
+  -- sample lines are never written to the permanent archive (it can't be emptied)
+  ns.noArchive = true
+  local ok, err = pcall(function()
+    local me = ns.myFirst or "Adventurer"
+    for _, name in ipairs(TEST_ORDER) do
+      if which == "" or which == name then TESTS[name](me) end
+    end
+  end)
+  ns.noArchive = false
+  if not ok then error(err, 0) end
+  ns.Print(format("test lines added (%s). Check the channel list. They are not saved; /reload removes them.",
+    which == "" and "channels, guild, whispers, party and raid" or which))
+end
+ns.RunTest = RunTest      -- also the Test buttons in Settings > Chat
+
+-- ---------------------------------------------------------------------------
+-- Slash commands
+-- ---------------------------------------------------------------------------
+local function OnOff(arg, current)
+  arg = (arg or ""):lower()
+  if arg == "on" or arg == "1" or arg == "true" then return true end
+  if arg == "off" or arg == "0" or arg == "false" then return false end
+  return not current
+end
+
+local HELP = {
+  "/blizzcord theme dark|glass|midnight|ember",
+  "/blizzcord layout grouped|line",
+  "/blizzcord toast <seconds>   (0 = stay until clicked)",
+  "/blizzcord settings   (or the gear in the title bar)   /blizzcord copy",
+  "/blizzcord fade on|off   /blizzcord fadedelay <seconds>   /blizzcord idlealpha 0-100   /blizzcord idlecollapse on|off",
+  "/blizzcord names   (shows how player names were read; include this when reporting a name problem)",
+  "/blizzcord rail   /blizzcord members   /blizzcord min   /blizzcord fancy on|off",
+  "/blizzcord bg <0-100|auto>   /blizzcord font <size>   /blizzcord icons auto|modern|midnight",
+  "/blizzcord stock on|off   (Blizzard's chat visible again)   /blizzcord im on|off",
+  "/blizzcord test [whisper|party|raid|channels]   (sample chat, not saved)",
+  "/blizzcord clear (window only)   /blizzcord history   /blizzcord pos   /blizzcord reset   /blizzcord debug",
+}
+
+local function Slash(msg)
+  local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
+  cmd = (cmd or ""):lower()
+  if cmd == "theme" then
+    arg = arg:lower()
+    if ns.THEMES[arg] then
+      ns.Set("theme", arg)
+      ns.ApplyTheme()
+    else
+      ns.Print("themes: dark, glass, midnight, ember")
+    end
+  elseif cmd == "layout" then
+    arg = arg:lower()
+    if arg == "grouped" or arg == "line" then
+      ns.Set("layout", arg)
+      ns.RenderAll()
+    else
+      ns.Print("layouts: grouped, line")
+    end
+  elseif cmd == "toast" then
+    local n = tonumber(arg)
+    if n and n >= 0 and n <= 30 then
+      ns.Set("toastSec", n)
+      ns.Print("toast duration " .. (n == 0 and "until clicked" or (n .. "s")))
+      ns.Toast("Toast preview", "This is how long a notification stays.", W.active, { 1, 0.82, 0.3 })
+    else
+      ns.Print("usage: /blizzcord toast 6   (0-30 seconds, 0 = until clicked)")
+    end
+  elseif cmd == "fade" then
+    ns.Set("fade", OnOff(arg, cfg.fade))
+    ns.Print("fade when idle: " .. (cfg.fade and "on" or "off"))
+  elseif cmd == "fadedelay" then
+    local n = tonumber(arg)
+    if n and n >= 1 and n <= 120 then ns.Set("fadeDelay", n) else ns.Print("usage: /blizzcord fadedelay 5") end
+  elseif cmd == "idlealpha" then
+    local n = tonumber(arg)
+    if n and n >= 0 and n <= 100 then ns.SetIdleAlpha(n / 100) else ns.Print("usage: /blizzcord idlealpha 0-100   (0 = text only)") end
+  elseif cmd == "settings" or cmd == "config" then
+    ns.ToggleSettings()
+  elseif cmd == "copy" then
+    ns.ToggleCopy()
+  elseif cmd == "names" then
+    if #ns.rawLog == 0 then
+      ns.Print("no player lines seen yet; talk in a channel or use /blizzcord test, then run this again.")
+    else
+      ns.Print(format("forever client: %s, surname separator: '%s'", tostring(ns.IS_FOREVER), tostring(ns.SEP)))
+      for _, line in ipairs(ns.rawLog) do print("  " .. line) end
+    end
+  elseif cmd == "idlecollapse" then
+    ns.Set("idleCollapse", OnOff(arg, cfg.idleCollapse))
+    ns.Print("collapse the channel list when idle: " .. (cfg.idleCollapse and "on" or "off"))
+  elseif cmd == "fancy" then
+    ns.Set("fancy", OnOff(arg, cfg.fancy))
+    ns.Print("mention bar texture: " .. (cfg.fancy and "on" or "off"))
+    ns.RenderAll()
+  elseif cmd == "rail" then
+    ns.ToggleRail()
+  elseif cmd == "members" then
+    ns.SetMembersShown(not W.membersShown, true)
+  elseif cmd == "min" then
+    ns.SetMinimized(not W.minimized, true)
+  elseif cmd == "bg" then
+    local n = tonumber(arg)
+    if arg:lower() == "auto" then
+      ns.Set("bgAlpha", -1)
+    elseif n and n >= 0 and n <= 100 then
+      ns.Set("bgAlpha", n / 100)
+    else
+      ns.Print("usage: /blizzcord bg 80   (0-100) or /blizzcord bg auto")
+      return
+    end
+    ns.ApplyTheme()
+  elseif cmd == "font" then
+    local n = tonumber(arg)
+    if n and n >= 9 and n <= 22 then
+      ns.Set("fontSize", n)
+      ns.ApplyFont()
+      ns.RenderAll()
+    else
+      ns.Print("usage: /blizzcord font 13   (9-22)")
+    end
+  elseif cmd == "icons" then
+    arg = arg:lower()
+    if arg == "auto" or arg == "modern" or arg == "midnight" or arg == "stock" then
+      ns.Set("iconStyle", arg)
+      ns.ApplyTheme()
+    else
+      ns.Print("usage: /blizzcord icons auto|modern|midnight|stock")
+    end
+  elseif cmd == "stock" then
+    local show = OnOff(arg, not W.stockHidden)
+    ns.Set("hideStock", not show)
+    ns.HideStock(not show)
+    ns.Print("Blizzard's chat is now " .. (show and "visible" or "hidden") .. ".")
+  elseif cmd == "im" then
+    local on = OnOff(arg, cfg.imStyle)
+    ns.Set("imStyle", on)
+    if SetCVar then SetCVar("chatStyle", on and "im" or "classic") end
+    ns.Print("chat input style " .. (on and "IM" or "classic") .. ". Type /reload to apply.")
+  elseif cmd == "test" then
+    RunTest(arg)
+  elseif cmd == "clear" then
+    ns.ClearAll()
+    ns.Print("window cleared. Saved history is kept (it comes back after /reload).")
+  elseif cmd == "history" then
+    local convs, lines = ns.ArchiveStats()
+    ns.Print(format("saved history: %d lines in %d conversations (per character, never trimmed).", lines, convs))
+    ns.Print("The game writes it to WTF\\...\\SavedVariables\\Blizzcord.lua on logout or /reload.")
+  elseif cmd == "pos" then
+    local l, b = W.win:GetLeft(), W.win:GetBottom()
+    ns.Print(format("window BOTTOMLEFT x=%.1f y=%.1f size %dx%d",
+      l or 0, b or 0, W.win:GetWidth(), W.win:GetHeight()))
+  elseif cmd == "reset" then
+    ns.Set("x", ns.DEFAULTS.x)
+    ns.Set("y", ns.DEFAULTS.y)
+    ns.Set("width", ns.DEFAULTS.width)
+    ns.Set("height", ns.DEFAULTS.height)
+    W.win:ClearAllPoints()
+    W.win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", ns.DEFAULTS.x, ns.DEFAULTS.y)
+    W.win:SetSize(ns.DEFAULTS.width, ns.DEFAULTS.height)
+    ns.Print("window position and size reset.")
+  elseif cmd == "debug" then
+    local s = ns.stats
+    ns.Print(format("bridged frames %d, lines %d, duplicates dropped %d, errors %d", ns.BridgedCount(), s.lines, s.dupes, s.errors))
+    ns.Print(format("window %s, idle=%s, railOpen=%s, railAuto=%s, stockHidden=%s, active=%s, chatStyle=%s",
+      tostring(W.win ~= nil), tostring(W.idle), tostring(W.railOpen), tostring(W.railAuto),
+      tostring(W.stockHidden), tostring(W.active), tostring(GetCVar and GetCVar("chatStyle"))))
+    local n = 0
+    for _ in pairs(ns.convs) do n = n + 1 end
+    ns.Print(format("conversations: %d, secret-line lockdown API present: %s", n, tostring(_G.issecretvalue ~= nil)))
+    if ns.lastError then ns.Print("last error: " .. tostring(ns.lastError)) end
+  else
+    for _, line in ipairs(HELP) do print("  " .. line) end
+  end
+end
+
+SLASH_BLIZZCORD1 = "/blizzcord"
+SLASH_BLIZZCORD2 = "/bc"
+SlashCmdList["BLIZZCORD"] = function(msg) ns.Safe(Slash, msg) end

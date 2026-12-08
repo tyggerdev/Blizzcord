@@ -1,0 +1,149 @@
+-- Blizzcord / Core
+-- Namespace, hardcoded defaults (SavedVariables are only a bonus: this client
+-- reads them back unreliably, so every default lives in code), small helpers.
+
+local ADDON, ns = ...
+_G.Blizzcord = ns
+
+ns.VERSION = "0.6.3"
+ns.issecret = _G.issecretvalue or function() return false end
+
+ns.DEFAULTS = {
+  theme        = "dark",      -- dark | glass | midnight | ember
+  layout       = "grouped",   -- grouped | line
+  separator    = "none",      -- between speakers: none | line | gap | name | bar
+  rail         = true,        -- channel list expanded
+  members      = false,       -- member panel shown
+  minimized    = false,
+  fade         = false,       -- fade the window chrome when idle (off by default)
+  fadeDelay    = 5,           -- seconds without mouse / typing before idle
+  idleAlpha    = 0,           -- how visible the chrome stays while idle: 0 = text only, 1 = not faded
+  idleCollapse = true,        -- idle also collapses the channel list, wake expands it again
+  toastSec     = 6,           -- 0 = stay until clicked
+  bgAlpha      = -1,          -- -1 = use the theme's own value
+  iconStyle    = "auto",      -- auto (follows theme) | modern | midnight   (own sheets: later)
+  width        = 520,
+  height       = 320,
+  fontSize     = 13,
+  x            = 15,          -- window BOTTOMLEFT offset from UIParent BOTTOMLEFT
+  y            = 165,
+  imStyle      = true,        -- ask for the IM chat style so the input line is always shown
+  hideStock    = true,        -- hide Blizzard's chat frames (alpha + mouse only)
+  wakeOnMessage = true,
+  fancy        = true,        -- tinted inline texture for the mention bar (turn off if it prints as text)
+  font         = "Default",   -- a name from ns.FontList()
+  showIcon     = true,        -- class icon in front of names
+  showLevel    = true,        -- (level) in front of names
+  locked       = false,       -- window can't be moved or resized
+  hidden       = {},          -- [conversation key] = true: not shown in the channel list
+  order        = {},          -- [conversation key] = position chosen by the user
+  feeds        = {},          -- [feed rule id] = destination (see Bridge.lua)
+  multiKey     = "ctrl",      -- hold this and click a channel to add it to the view: ctrl | shift | alt
+  channelTips  = true,        -- tooltips on the channel list
+  recall       = true,        -- Up / Down in the input line bring back messages and commands
+  popWhisper   = true,        -- alerts: a pop-up and / or a sound for each kind
+  popName      = true,
+  popWords     = false,
+  popRaid      = true,
+  sndWhisper   = false,
+  sndName      = false,
+  sndWords     = false,
+  sndRaid      = false,
+  alertWords   = "",          -- comma separated
+  alertSound   = "Map ping",  -- a name from ns.SoundList()
+  quietCombat  = false,       -- no pop-ups or sounds while fighting
+  quietInstance = false,      -- ... or inside dungeons and raids
+  settingsTab  = "look",
+}
+
+local cfg = setmetatable({}, { __index = ns.DEFAULTS })
+ns.cfg = cfg
+
+ns.stats = { bridged = 0, lines = 0, dupes = 0, errors = 0 }
+
+local PREFIX = "|cff7aa2ffBlizzcord|r: "
+function ns.Print(msg)
+  print(PREFIX .. tostring(msg))
+end
+
+function ns.Set(key, value)
+  cfg[key] = value
+  if type(BlizzcordDB) ~= "table" then BlizzcordDB = {} end
+  BlizzcordDB[key] = value
+end
+
+-- Table settings are replaced, never edited in place (the defaults must stay empty).
+function ns.SetEntry(key, entry, value)
+  local t = {}
+  for k, v in pairs(cfg[key]) do t[k] = v end
+  t[entry] = value
+  ns.Set(key, t)
+end
+
+function ns.LoadSaved()
+  if type(BlizzcordDB) ~= "table" then return end
+  for k, v in pairs(BlizzcordDB) do
+    local d = ns.DEFAULTS[k]
+    if d ~= nil and type(v) == type(d) then cfg[k] = v end
+  end
+end
+
+-- Run fn, count and (once per distinct message) print a Lua error instead of
+-- letting it escape into Blizzard's chat pipeline.
+local lastErr
+function ns.Safe(fn, ...)
+  local ok, err = pcall(fn, ...)
+  if not ok then
+    ns.stats.errors = ns.stats.errors + 1
+    if err ~= lastErr then
+      lastErr = err
+      ns.lastError = err
+      print("|cffff5555Blizzcord error:|r " .. tostring(err))
+    end
+  end
+  return ok
+end
+
+-- ---------------------------------------------------------------------------
+-- WoW Forever names: no realms, but every character has a surname.
+-- UnitName hands the surname back as its second value (retail: the realm) and
+-- Blizzard's own frames show "First Last" joined by a separator constant.
+-- ---------------------------------------------------------------------------
+do
+  local iface = select(4, GetBuildInfo())
+  ns.IS_FOREVER = (_G.EUI_CLIENT_FOREVER == true)
+    or (_G.C_PlayerInfo ~= nil and C_PlayerInfo.ShouldDisplaySurname ~= nil)
+    or (type(iface) == "number" and iface >= 16000 and iface < 20000)
+end
+
+ns.SEP = (_G.Constants and Constants.CharacterNameSeparatorConsts
+  and Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR) or " "
+
+-- First name + surname as one display string (retail: the name unchanged).
+function ns.WithSurname(name, surname)
+  if not ns.IS_FOREVER then return name end
+  if type(name) ~= "string" or type(surname) ~= "string" then return name end
+  if ns.issecret(name) or ns.issecret(surname) or surname == "" then return name end
+  local tail = ns.SEP .. surname
+  if name:sub(-#tail) == tail then return name end
+  return name .. tail
+end
+
+-- Full display name of a unit ("First Last" on Forever). Secret names pass whole.
+function ns.UnitFull(unit)
+  local fn = (unit == "player" and _G.UnitNameUnmodified) or UnitName
+  local name, surname = fn(unit)
+  return ns.WithSurname(name, surname), name
+end
+
+function ns.Hex2RGB(hex)
+  local r = tonumber(hex:sub(1, 2), 16) or 255
+  local g = tonumber(hex:sub(3, 4), 16) or 255
+  local b = tonumber(hex:sub(5, 6), 16) or 255
+  return r / 255, g / 255, b / 255
+end
+
+function ns.RGB2Hex(r, g, b)
+  return string.format("%02x%02x%02x",
+    math.floor((r or 1) * 255 + 0.5), math.floor((g or 1) * 255 + 0.5), math.floor((b or 1) * 255 + 0.5))
+end
