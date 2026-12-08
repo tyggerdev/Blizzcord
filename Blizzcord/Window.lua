@@ -2084,11 +2084,10 @@ function ns.BuildWindow()
   jump:SetPoint("BOTTOM", smf, "BOTTOM", 0, 4)
   W.jumpBg = jump:CreateTexture(nil, "BACKGROUND")
   W.jumpBg:SetAllPoints()
-  local jfs = FS(jump, 11, "text", "")
+  local jfs = FS(jump, 11, "onAccent", "")     -- readable on the accent-coloured button
   jfs:SetPoint("CENTER")
   jfs:SetJustifyH("CENTER")
   jfs:SetText("Jump to present")
-  jfs:SetTextColor(1, 1, 1)
   jump:SetScript("OnClick", function() smf:ScrollToBottom() end)
   jump:Hide()
 

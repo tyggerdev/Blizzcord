@@ -133,6 +133,7 @@ local function Switch(parent)
   function s:Set(on)
     local th = ns.Theme()
     self.track:SetVertexColor(H(on and th.accent or th.faint))
+    self.knob:SetVertexColor(H(on and th.onAccent or "FFFFFF"))   -- stays visible on a white accent
     self.knob:ClearAllPoints()
     self.knob:SetPoint(on and "RIGHT" or "LEFT", on and -2 or 2, 0)
   end
