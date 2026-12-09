@@ -522,6 +522,39 @@ local function HasAlertWord(body)
   return false
 end
 
+-- Blizzard adds loot, money, XP, system and notice lines with no event name.
+-- But the game also fires a chat event carrying exactly that text, so we listen for
+-- those and look the line up (Tail gives the event one frame to arrive).
+local heard, heardOld, heardCount = {}, {}, 0
+local ear = CreateFrame("Frame")
+for _, name in ipairs({ "LOOT", "MONEY", "CURRENCY", "SKILL", "TRADESKILLS", "OPENING", "PET_INFO",
+    "COMBAT_XP_GAIN", "COMBAT_HONOR_GAIN", "COMBAT_FACTION_CHANGE", "SYSTEM" }) do
+  pcall(ear.RegisterEvent, ear, "CHAT_MSG_" .. name)
+end
+ear:SetScript("OnEvent", function(_, event, text)
+  if type(text) ~= "string" or issecret(text) then return end
+  heard[text] = event:sub(10)               -- "CHAT_MSG_LOOT" -> "LOOT"
+  heardCount = heardCount + 1
+  if heardCount > 200 then heardOld, heard, heardCount = heard, {}, 0 end
+end)
+
+-- Second clue, where the client gives it: the chat type's number (AddMessage's 5th argument).
+local typeByID
+local function TypeOfLine(id)
+  if type(id) ~= "number" or issecret(id) then return nil end
+  if not (typeByID and typeByID[id]) then
+    typeByID = {}
+    for name, info in pairs(_G.ChatTypeInfo or {}) do
+      if type(info) == "table" and type(info.id) == "number" then typeByID[info.id] = name end
+    end
+  end
+  local t = typeByID[id]
+  if not t then return nil end
+  if t:find("^CHANNEL%d+$") then return "CHANNEL_NOTICE" end     -- "joined / left channel"
+  if SPEECH[t] or t == "AFK" or t == "DND" then return nil end   -- player chat names its event
+  return t
+end
+
 local seenA, seenB, seenCount = {}, {}, 0
 
 function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
@@ -544,9 +577,12 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
   local ev = event
   if type(ev) ~= "string" or issecret(ev) then ev = nil end
   local etype = ev and ev:match("^CHAT_MSG_(.+)$") or nil
-  local cat = (etype and CAT[etype]) or "system"
   local plain = not issecret(msg)
   if plain then msg = StripStamp(msg) end
+  if not etype then
+    etype = (plain and (heard[msg] or heardOld[msg])) or TypeOfLine(chatTypeID)
+  end
+  local cat = (etype and CAT[etype]) or "system"
 
   -- The guild message of the day belongs to Guild, not System.
   local motd = false
@@ -561,7 +597,7 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
     if not rule and plain then
       if etype == "SYSTEM" and IsOnlineNotice(msg) then
         rule = ruleByID.online
-      elseif not ev and not msg:find("Blizzcord", 1, true) then
+      elseif not ev and not etype and not msg:find("Blizzcord", 1, true) then
         rule = ruleByID.addons
       end
     end
@@ -677,7 +713,7 @@ end
 -- ---------------------------------------------------------------------------
 local bridged = {}
 
-local function Tail(cf, msg, r, g, b, chatTypeID, accessID, typeID, event, eventArgs)
+local function Take(msg, r, g, b, chatTypeID, event, eventArgs)
   local ok, err = pcall(ns.Ingest, msg, r, g, b, chatTypeID, event, eventArgs, false)
   if not ok then
     ns.stats.errors = ns.stats.errors + 1
@@ -685,6 +721,15 @@ local function Tail(cf, msg, r, g, b, chatTypeID, accessID, typeID, event, event
       ns.lastError = err
       print("|cffff5555Blizzcord bridge error:|r " .. tostring(err))
     end
+  end
+end
+
+local function Tail(cf, msg, r, g, b, chatTypeID, accessID, typeID, event, eventArgs)
+  -- A line without an event name waits one frame, in case its chat event fires after this.
+  if type(event) ~= "string" and C_Timer then
+    C_Timer.After(0, function() Take(msg, r, g, b, chatTypeID, event, eventArgs) end)
+  else
+    Take(msg, r, g, b, chatTypeID, event, eventArgs)
   end
 end
 
