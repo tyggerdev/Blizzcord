@@ -1,6 +1,6 @@
 # Blizzcord
 
-A Discord-style chat window for **World of Warcraft: Forever**.
+A Discord-style chat window for **World of Warcraft**: Forever and Retail.
 
 > **Disclaimer:** Blizzcord is an unofficial, fan-made addon. It was not created by, and is not
 > affiliated with, endorsed by or sponsored by Blizzard Entertainment, Inc. or Discord Inc. in any way.
@@ -10,7 +10,8 @@ A Discord-style chat window for **World of Warcraft: Forever**.
 Blizzard's chat frames keep running hidden underneath, and Blizzcord shows each message in its own
 compact window. `/blizzcord stock on` brings the normal chat back at any time.
 
-**Status:** early release. Expect rough edges.
+**Status:** early release. Expect rough edges. Blizzcord was built on Forever; Retail support is new,
+so please report anything that looks wrong there.
 
 ## Screenshots
 *These are illustrations drawn from the addon's own code, with made-up characters and chat. They are not
@@ -38,7 +39,7 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
   Feeds, with unread glow and mention counts. Hide or reorder channels.
 - **Several channels at once:** click the round indicators, or Ctrl / Shift / Alt-click.
-- **Grouped or one-line messages**, with class icons, levels (when known), first and last names, and a
+- **Grouped or one-line messages**, with class icons, levels (when known), full names on Forever, and a
   choice of separators between speakers.
 - **Four themes** (Dark, Glass, Midnight, Ember), font and text size, background opacity, fade when idle,
   window lock.
@@ -54,7 +55,8 @@ captures from the game, so fonts and spacing can differ slightly.*
 **WowUp:** Get Addons > Install from URL, then paste this repository's address.
 
 **By hand:** download the zip from [Releases](../../releases) and unpack it so you have
-`World of Warcraft\_forever_\Interface\AddOns\Blizzcord\Blizzcord.toc`. Restart the game.
+`World of Warcraft\<version folder>\Interface\AddOns\Blizzcord\Blizzcord.toc`, then restart the game.
+The version folder is `_forever_` or `_retail_`. The same zip works in both.
 
 ## Commands
 `/blizzcord` or `/bc`, or the gear in the title bar.

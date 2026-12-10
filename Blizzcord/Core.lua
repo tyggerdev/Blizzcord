@@ -5,7 +5,7 @@
 local ADDON, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "0.6.5"
+ns.VERSION = "0.7.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
@@ -108,11 +108,11 @@ end
 -- WoW Forever names: no realms, but every character has a surname.
 -- UnitName hands the surname back as its second value (retail: the realm) and
 -- Blizzard's own frames show "First Last" joined by a separator constant.
+-- Only the interface number tells the clients apart: retail has the surname API too.
 -- ---------------------------------------------------------------------------
 do
   local iface = select(4, GetBuildInfo())
   ns.IS_FOREVER = (_G.EUI_CLIENT_FOREVER == true)
-    or (_G.C_PlayerInfo ~= nil and C_PlayerInfo.ShouldDisplaySurname ~= nil)
     or (type(iface) == "number" and iface >= 16000 and iface < 20000)
 end
 
@@ -134,6 +134,22 @@ function ns.UnitFull(unit)
   local fn = (unit == "player" and _G.UnitNameUnmodified) or UnitName
   local name, surname = fn(unit)
   return ns.WithSurname(name, surname), name
+end
+
+-- Where there are realms, a whisper to someone from another realm needs "Name-Realm".
+-- Returns nil when the plain name is enough (and always on Forever).
+function ns.RealmName(unit)
+  if ns.IS_FOREVER then return nil end
+  local name, realm = UnitName(unit)
+  if type(name) ~= "string" or type(realm) ~= "string" then return nil end
+  if ns.issecret(name) or ns.issecret(realm) or realm == "" then return nil end
+  return name .. "-" .. realm:gsub("[%s%-]", "")
+end
+
+-- The same from a chat line's player link ("player:Name-Realm:123:SAY").
+function ns.LinkName(link)
+  if ns.IS_FOREVER or type(link) ~= "string" then return nil end
+  return link:match("^player:([^:]+)")
 end
 
 function ns.Hex2RGB(hex)

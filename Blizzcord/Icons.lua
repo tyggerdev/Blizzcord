@@ -3,8 +3,8 @@
 --   1. atlas "classicon-<class>" if the client has it, else
 --   2. the stock class sheet with CLASS_ICON_TCOORDS.
 -- Our own original icons (Modern / Midnight)
--- are baked into media\modern.tga and media\midnight.tga: 128x128 sheets, 3x3 cells of
--- 42px. The cell is small on purpose: chat draws icons at ~14px, and a 3x reduction
+-- are baked into media\modern.tga and media\midnight.tga: 256x256 sheets with one 42px
+-- cell per class. The cell is small on purpose: chat draws icons at ~14px, and a 3x reduction
 -- looks cleaner than a 9x one. If a sheet is missing the stock art is used instead
 -- (set ns.SHEETS[style] = nil, or delete the file and /blizzcord icons ... to compare).
 
@@ -14,12 +14,13 @@ ns.SHEETS = {           -- style -> texture path
   modern   = "Interface\\AddOns\\Blizzcord\\media\\modern.tga",
   midnight = "Interface\\AddOns\\Blizzcord\\media\\midnight.tga",
 }
-ns.SHEET_SIZE = 128
+ns.SHEET_SIZE = 256
 ns.SHEET_CELL = 42
-ns.SHEET_CELLS = {      -- column,row of each class on the 3x3 grid
+ns.SHEET_CELLS = {      -- column,row of each class on the grid
   WARRIOR = { 0, 0 }, PALADIN = { 1, 0 }, HUNTER = { 2, 0 },
   ROGUE   = { 0, 1 }, PRIEST  = { 1, 1 }, SHAMAN = { 2, 1 },
   MAGE    = { 0, 2 }, WARLOCK = { 1, 2 }, DRUID  = { 2, 2 },
+  DEATHKNIGHT = { 3, 0 }, MONK = { 3, 1 }, DEMONHUNTER = { 3, 2 }, EVOKER = { 4, 0 },
 }
 
 local cache = {}

@@ -306,6 +306,7 @@ local CAT = {
   GUILD = "guild", GUILD_ACHIEVEMENT = "guild", OFFICER = "officer",
   LOOT = "loot", MONEY = "loot", SKILL = "loot", COMBAT_XP_GAIN = "loot", COMBAT_HONOR_GAIN = "loot",
   COMBAT_FACTION_CHANGE = "loot", CURRENCY = "loot", TRADESKILLS = "loot", PET_INFO = "loot",
+  OPENING = "loot", COLLECTED_APPEARANCE = "loot",
   WHISPER = "whisper", WHISPER_INFORM = "whisper", BN_WHISPER = "whisper", BN_WHISPER_INFORM = "whisper",
   CHANNEL = "channel", COMMUNITIES_CHANNEL = "channel",
 }
@@ -538,19 +539,26 @@ ear:SetScript("OnEvent", function(_, event, text)
   if heardCount > 200 then heardOld, heard, heardCount = heard, {}, 0 end
 end)
 
--- Second clue, where the client gives it: the chat type's number (AddMessage's 5th argument).
+-- Second clue: the chat type's number (AddMessage's 5th argument). Each type is looked
+-- up by name; walking the whole ChatTypeInfo table did not find them in game.
 local typeByID
 local function TypeOfLine(id)
   if type(id) ~= "number" or issecret(id) then return nil end
   if not (typeByID and typeByID[id]) then
     typeByID = {}
-    for name, info in pairs(_G.ChatTypeInfo or {}) do
+    local all = _G.ChatTypeInfo or {}
+    local function note(name)
+      local info = all[name]
       if type(info) == "table" and type(info.id) == "number" then typeByID[info.id] = name end
     end
+    for name in pairs(CAT) do note(name) end
+    for name in pairs(ruleByEvent) do note(name) end
+    note("SYSTEM")
+    for i = 1, 20 do note("CHANNEL" .. i) end
   end
   local t = typeByID[id]
   if not t then return nil end
-  if t:find("^CHANNEL%d+$") then return "CHANNEL_NOTICE" end     -- "joined / left channel"
+  if t:find("^CHANNEL%d*$") then return "CHANNEL_NOTICE" end     -- "joined / left channel"
   if SPEECH[t] or t == "AFK" or t == "DND" then return nil end   -- player chat names its event
   return t
 end
@@ -581,6 +589,10 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
   if plain then msg = StripStamp(msg) end
   if not etype then
     etype = (plain and (heard[msg] or heardOld[msg])) or TypeOfLine(chatTypeID)
+  end
+  -- "Changed Channel: [2. Trade]" and friends: a channel link with no player in it.
+  if not ev and not etype and plain and msg:find("|Hchannel:", 1, true) and not msg:find("|Hplayer:", 1, true) then
+    etype = "CHANNEL_NOTICE"
   end
   local cat = (etype and CAT[etype]) or "system"
 
@@ -621,8 +633,14 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
       conv = ns.EnsureConv("chx")
     end
   elseif cat == "whisper" then
-    local who = sender or ArgString(args, 2)
-    if who then conv = ns.WhisperConv(who) else conv = ns.EnsureConv("whisperx") end
+    local who = ns.LinkName(target) or sender or ArgString(args, 2)
+    if who then
+      conv = ns.WhisperConv(who)
+      -- Battle.net names only mean something this session, so this flag is never saved.
+      if etype == "BN_WHISPER" or etype == "BN_WHISPER_INFORM" then conv.battleNet = true end
+    else
+      conv = ns.EnsureConv("whisperx")
+    end
   else
     conv = ns.EnsureConv(cat)
   end
@@ -656,7 +674,10 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
         local class = senderClass or classByName[sender]
         if senderClass then classByName[sender] = senderClass end
         rec.class = class
-        if ns.myName and (sender == ns.myName or sender == ns.myFirst) then
+        local full = ns.LinkName(target)
+        local realm = full and full:match("%-(.+)$")     -- a namesake on another realm is not us
+        local mine = _G.GetNormalizedRealmName and GetNormalizedRealmName()
+        if ns.myName and (sender == ns.myName or sender == ns.myFirst) and not (realm and mine and realm ~= mine) then
           rec.mine = true
           rec.link = nil
           rec.author = ns.myName

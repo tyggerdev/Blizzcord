@@ -1264,13 +1264,13 @@ function ns.RefreshMembers()
     if IsInRaid and IsInRaid() then
       for i = 1, GetNumGroupMembers() do
         local u = "raid" .. i
-        if UnitExists(u) then add((ns.UnitFull(u)), UnitClassFile(u)) end
+        if UnitExists(u) then add((ns.UnitFull(u)), UnitClassFile(u), ns.RealmName(u)) end
       end
     else
       add((ns.UnitFull("player")), UnitClassFile("player"))
       for i = 1, 4 do
         local u = "party" .. i
-        if UnitExists(u) then add((ns.UnitFull(u)), UnitClassFile(u)) end
+        if UnitExists(u) then add((ns.UnitFull(u)), UnitClassFile(u), ns.RealmName(u)) end
       end
     end
   elseif key == "guild" or key == "officer" then
@@ -1292,7 +1292,7 @@ function ns.RefreshMembers()
       local r = h[i]
       if r.kind == "speech" and r.author and not seen[r.author] then
         seen[r.author] = true
-        add(r.author, r.class, nil, r.etype == "BN_WHISPER")
+        add(r.author, r.class, ns.LinkName(r.link), r.etype == "BN_WHISPER")
       end
     end
   end
@@ -1565,7 +1565,7 @@ local function TargetUsable(t)
     return type(id) == "number" and id > 0
   end
   if typ == "WHISPER" then return arg ~= "" end
-  return false
+  return false      -- includes a remembered Battle.net target: it may be someone else by now
 end
 
 local TARGET_OF = {
@@ -1576,6 +1576,7 @@ local function DefaultTarget()
   if ns.SelectedCount() == 1 then
     local conv = ns.convs[W.active]
     local t
+    if conv and conv.battleNet and conv.who then return "BN_WHISPER:" .. conv.who end
     if conv then
       t = TARGET_OF[conv.key]
       if not t and conv.chIndex and not conv.unavailable then t = "CHANNEL:" .. conv.chIndex end
@@ -1596,7 +1597,7 @@ local function ReadTarget(eb)
   local typ = eb:GetAttribute("stickyType") or eb:GetAttribute("chatType")
   if type(typ) ~= "string" then return nil end
   if typ == "CHANNEL" then return "CHANNEL:" .. tostring(eb:GetAttribute("channelTarget") or "") end
-  if typ == "WHISPER" then return "WHISPER:" .. tostring(eb:GetAttribute("tellTarget") or "") end
+  if typ == "WHISPER" or typ == "BN_WHISPER" then return typ .. ":" .. tostring(eb:GetAttribute("tellTarget") or "") end
   return typ
 end
 
@@ -1605,8 +1606,12 @@ local function WriteTarget(eb, t)
   eb:SetAttribute("chatType", typ)
   eb:SetAttribute("stickyType", typ)
   if typ == "CHANNEL" then eb:SetAttribute("channelTarget", tonumber(arg) or arg) end
-  if typ == "WHISPER" then eb:SetAttribute("tellTarget", arg) end
-  if _G.ChatEdit_UpdateHeader then ChatEdit_UpdateHeader(eb) end
+  if typ == "WHISPER" or typ == "BN_WHISPER" then eb:SetAttribute("tellTarget", arg) end
+  if eb.UpdateHeader then
+    eb:UpdateHeader()
+  elseif _G.ChatEdit_UpdateHeader then
+    ChatEdit_UpdateHeader(eb)
+  end
 end
 
 local function ChatLocked()
@@ -1747,7 +1752,8 @@ local function IdleCheck(dt)
     active = (W.members:IsShown() and W.members:IsMouseOver()) or (W.sideTab:IsShown() and W.sideTab:IsMouseOver())
   end
   if not active then
-    local focus = _G.ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    local getActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow) or _G.ChatEdit_GetActiveWindow
+    local focus = getActive and getActive()
     if focus and focus.HasFocus and focus:HasFocus() then active = true end
   end
   if not active and _G.DropDownList1 and DropDownList1:IsShown() and DropDownList1:IsMouseOver() then active = true end

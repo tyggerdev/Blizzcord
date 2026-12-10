@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+- New: also works on Retail.
+- New: class icons for Death Knight, Monk, Demon Hunter and Evoker.
+- Whispers, group members and recent speakers from other realms keep their realm.
+- Selecting a Battle.net conversation now sends your reply over Battle.net.
+- Fixed: "Changed Channel" and similar lines now follow the Channel notices setting.
+- Fixed: achievement and other game messages are recognised more reliably.
+
 ## 0.6.5
 - Fixed: loot, money, skill-up, XP and reputation messages showed under System instead of Loot & rewards.
 - Fixed: hiding "Addon text" no longer hides those messages.
