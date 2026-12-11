@@ -48,16 +48,17 @@ local function OwnIcon(style, class, size)
 end
 
 -- Which of our two styles is active (theme default unless overridden).
-function ns.IconStyle()
+-- `theme`: ask about another theme than the current one (the preview in Settings).
+function ns.IconStyle(theme)
   local s = ns.cfg.iconStyle
   if s == "modern" or s == "midnight" or s == "stock" then return s end
-  return ns.Theme().icons or "modern"
+  return (theme or ns.Theme()).icons or "modern"
 end
 
-function ns.ClassIcon(class, size)
+function ns.ClassIcon(class, size, theme)
   if type(class) ~= "string" or class == "" then return "" end
   size = size or 14
-  local style = ns.IconStyle()
+  local style = ns.IconStyle(theme)
   local key = style .. ":" .. class .. ":" .. size
   local s = cache[key]
   if s == nil then

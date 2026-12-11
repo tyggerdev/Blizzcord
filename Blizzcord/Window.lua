@@ -87,16 +87,55 @@ local function RailFS(parent, size, role, flags)
   return fs
 end
 
+-- The theme's colour in each background: a fade from the top and a second from the bottom,
+-- both deep colours so the window stays dark. `strength` is the background opacity.
+local FADE = "Interface\\AddOns\\Blizzcord\\media\\fade.tga"
+local washTargets = {}
+
+local function MakeWash(parent, sublevel)
+  local top = parent:CreateTexture(nil, "BACKGROUND", nil, sublevel)
+  top:SetTexture(FADE)
+  top:SetAllPoints()
+  local bottom = parent:CreateTexture(nil, "BACKGROUND", nil, sublevel)
+  bottom:SetTexture(FADE)
+  bottom:SetTexCoord(0, 1, 1, 0)                 -- the same fade, upside down
+  bottom:SetAllPoints()
+  return top, bottom
+end
+
+local function TintWash(top, bottom, th, strength)
+  local r, g, b = H(th.wash)
+  top:SetVertexColor(r, g, b, 0.65 * strength)
+  r, g, b = H(th.wash2)
+  bottom:SetVertexColor(r, g, b, 0.55 * strength)
+end
+
+-- A wash that follows the theme. It follows the transparency setting too, unless `fixed`
+-- gives it a strength of its own (the settings and copy windows stay readable).
+function ns.AddWash(parent, sublevel, fixed)
+  local top, bottom = MakeWash(parent, sublevel)
+  washTargets[#washTargets + 1] = { top, bottom, fixed }
+end
+
+-- Header, channel list and input strip are thinner where they are solid colours, so the
+-- fade shows through them.
+local function SectionAlpha(ba, k)
+  return ba * k * (k >= 0.5 and 0.55 or 1)
+end
+
+ns.MakeWash, ns.TintWash, ns.SectionAlpha = MakeWash, TintWash, SectionAlpha
+
 local function ApplyColors()
   local th = ns.Theme()
   local ba = ns.BgAlpha()
+  for _, w in ipairs(washTargets) do TintWash(w[1], w[2], th, w[3] or ba) end
   for _, e in ipairs(texTargets) do
     local role = e.role
     local r, g, b, a
     if role == "win" then r, g, b = H(th.win); a = ba
-    elseif role == "head" then r, g, b = H(th.head); a = ba * th.hk
-    elseif role == "rail" then r, g, b = H(th.rail); a = ba * th.rk
-    elseif role == "comp" then r, g, b = H(th.head); a = ba * th.ck
+    elseif role == "head" then r, g, b = H(th.head); a = SectionAlpha(ba, th.hk)
+    elseif role == "rail" then r, g, b = H(th.rail); a = SectionAlpha(ba, th.rk)
+    elseif role == "comp" then r, g, b = H(th.head); a = SectionAlpha(ba, th.ck)
     elseif role == "sep" then r, g, b, a = unpack(th.sep)
     elseif role == "border" then r, g, b, a = unpack(th.border)
     elseif role == "inbg" then r, g, b, a = unpack(th.inbg)
@@ -319,6 +358,29 @@ local function MessageColor(rec, th)
   return nil
 end
 
+-- Your name and alert words in gold, in a message that is about you.
+local function Highlight(rec, th)
+  local body = rec.body
+  if rec.mention then
+    if ns.myNameLower then body = GoldName(body, ns.myNameLower, th.gold) end
+    for _, word in ipairs(ns.AlertWords()) do body = GoldName(body, word, th.gold, true) end
+  end
+  return body
+end
+
+-- One message as a single line, for the top drawer (the one-line layout, whatever the
+-- chat itself uses). `source` says where it came from. Returns text, r, g, b.
+function ns.FeedLine(rec, source)
+  if rec.secret then return rec.text, rec.r, rec.g, rec.b end
+  local th = ns.Theme()
+  local r, g, b = MessageColor(rec, th)
+  if rec.kind == "speech" then
+    if not r then r, g, b = H(th.text) end
+    return format("%s%s: %s", source, HeaderString(rec, th, true), Highlight(rec, th)), r, g, b
+  end
+  return format("|cff%s%s|r %s%s", th.faint, TimeStr(rec.ts), source, rec.text), r or rec.r, g or rec.g, b or rec.b
+end
+
 -- Adds the line(s) for one record. `prev` is the previously rendered record
 -- (for grouping and day dividers). Returns rec.
 local function RenderRec(rec, prev)
@@ -360,11 +422,7 @@ local function RenderRec(rec, prev)
   local wr, wg, wb = MessageColor(rec, th)
   if rec.kind == "speech" then
     if wr then tr, tg, tb = wr, wg, wb end
-    local body = rec.body
-    if rec.mention then
-      if ns.myNameLower then body = GoldName(body, ns.myNameLower, th.gold) end
-      for _, word in ipairs(ns.AlertWords()) do body = GoldName(body, word, th.gold, true) end
-    end
+    local body = Highlight(rec, th)
     local bar = rec.mention and cfg.fancy ~= false and MENTION_BAR or ""
     -- side bar style: a class-coloured edge (gold for a mention) instead of the mention bar
     local edge = ""
@@ -444,6 +502,7 @@ end
 function ns.RenderAll()
   local smf = W.smf
   if not smf then return end
+  if ns.RenderTopDrawer then ns.RenderTopDrawer() end   -- same theme, font and name settings
   smf:Clear()
   W.lastRec = nil
   W.ruleWidth = smf:GetWidth()          -- divider lines are drawn to this width
@@ -542,6 +601,8 @@ local function LinkClick(link, text, button)
   end
   if ns.ChatNameMenu then ns.ChatNameMenu(link, button, open) else open() end
 end
+
+ns.LinkEnter, ns.LinkClick, ns.MakeBorder, ns.FontPath = LinkEnter, LinkClick, MakeBorder, FontPath
 
 -- ---------------------------------------------------------------------------
 -- Rail (channel list)
@@ -1012,6 +1073,7 @@ end
 ns.OnConvListChanged = function()
   W.railDirty = true
   W.listChanged = true
+  if ns.TopDrawerDirty then ns.TopDrawerDirty() end
   -- a selected channel came back (or dropped out): re-evaluate where the input line sends
   local sig = ""
   for k in pairs(W.selected or {}) do
@@ -1062,8 +1124,8 @@ local function PlaceDrawer()
     tab.fs:SetText(W.membersShown and ">" or "<")
   end
   mem:SetWidth(max(1, cur))
-  mem:SetShown(cur > 0 and not W.minimized)
-  tab:SetShown(not W.minimized)
+  mem:SetShown(cur > 0 and (not W.minimized or W.slide ~= nil))     -- shrinks with the window
+  tab:SetShown(not W.minimized and not W.slide)
 end
 
 local function AnimateDrawer(dt)
@@ -1113,24 +1175,69 @@ function ns.SetMembersShown(on, user)
 end
 
 function ns.ApplyLock()
-  if W.grip then W.grip:SetShown(not cfg.locked and not W.minimized) end
+  if W.grip then W.grip:SetShown(not cfg.locked and not W.minimized and not W.slide) end
+  if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
+end
+
+-- ---------------------------------------------------------------------------
+-- Minimizing. The window is held by its bottom edge: the input line stays where it is
+-- and the title bar slides down to rest on top of it, the top drawer riding along.
+-- ---------------------------------------------------------------------------
+local SLIDE_TIME = 0.35          -- seconds, each way
+
+local function RestHeight()
+  return W.minimized and HEAD_H + COMP_H or cfg.height
+end
+
+-- Draw the window at height h, part way between the two sizes.
+local function SlideTo(h)
+  local room = h - HEAD_H - COMP_H          -- what is left for the chat
+  W.win:SetHeight(h)
+  W.rail:SetShown(room > 0)
+  W.smf:SetShown(room > 24)                 -- gone once there isn't room for a line
+  W.smf:SetAlpha(max(0, min(1, room / max(1, cfg.height - HEAD_H - COMP_H))))
+  W.smf:SetClipsChildren(true)
+  ns.RefreshRail()                          -- lists as many channels as fit just now
+end
+
+local function EndSlide()
+  W.slide = nil
+  W.win:SetHeight(RestHeight())
+  W.rail:SetShown(not W.minimized)
+  W.smf:SetShown(not W.minimized)
+  W.smf:SetAlpha(1)
+  W.smf:SetClipsChildren(false)
+  ns.ApplyLock()
+  PlaceDrawer()
+  if not W.minimized then
+    ns.RefreshRail()
+    if W.membersShown then ns.RefreshMembers() end
+  end
+end
+
+local function AnimateSlide(dt)
+  local s = W.slide
+  if not s then return end
+  s.t = s.t + dt
+  local p = s.t / SLIDE_TIME
+  if p >= 1 then return EndSlide() end
+  p = p * p * (3 - 2 * p)                   -- ease in and out
+  SlideTo(s.from + (s.to - s.from) * p)
 end
 
 function ns.SetMinimized(on, user)
   W.minimized = on
   if user then ns.Set("minimized", on) end
-  if on then
-    W.rail:Hide(); W.comp:Hide(); W.smf:Hide()
-    W.win:SetHeight(HEAD_H)
-    W.btnMin.fs:SetText("+")
-  else
-    W.rail:Show(); W.comp:Show(); W.smf:Show()
-    W.win:SetHeight(cfg.height)
-    W.btnMin.fs:SetText("_")
-    ns.RefreshRail()
-  end
+  W.btnMin.fs:SetText(on and "+" or "_")
+  W.jump:Hide()
+  local from, to = W.win:GetHeight(), RestHeight()
+  -- your own click slides; logging in or resetting the window just sets the size
+  if not (user and from ~= to and W.win:IsVisible()) then return EndSlide() end
+  W.slide = { from = from, to = to, t = 0 }
+  SlideTo(from)
   ns.ApplyLock()
   PlaceDrawer()
+  if not on and W.membersShown then ns.RefreshMembers() end
 end
 
 function ns.SelectedCount()
@@ -1378,7 +1485,9 @@ function ns.RefreshMembers()
   local conv = ns.convs[W.active]
   local th = ns.Theme()
   local lines, title = {}, "RECENT"
-  local cap = max(1, floor((W.members:GetHeight() - 28) / 15))
+  -- while minimized or sliding, list for the full height the drawer is heading back to
+  local height = (W.minimized or W.slide) and cfg.height or W.members:GetHeight()
+  local cap = max(1, floor((height - 28) / 15))
   -- `who` is the name a whisper goes to, when it differs from the one shown
   local function add(name, class, who, battleNet)
     if #lines >= cap or type(name) ~= "string" or issecret(name) then return end
@@ -1447,12 +1556,14 @@ end
 local TOAST_H, TOAST_MAX = 36, 3
 
 local function ToastReflow()
+  local above = ns.TopDrawerInset and ns.TopDrawerInset() or 0
   for slot = 1, #W.toasts do
     local t = W.toasts[#W.toasts - slot + 1]   -- newest sits lowest
     t:ClearAllPoints()
-    t:SetPoint("BOTTOMLEFT", W.win, "TOPLEFT", 0, 4 + (slot - 1) * (TOAST_H + 4))
+    t:SetPoint("BOTTOMLEFT", W.win, "TOPLEFT", 0, above + 4 + (slot - 1) * (TOAST_H + 4))
   end
 end
+ns.ReflowToasts = function() if W.toasts then ToastReflow() end end
 
 local function ToastRemove(t)
   for i = #W.toasts, 1, -1 do
@@ -1468,6 +1579,7 @@ local function ToastColors(t)
   local th = ns.Theme()
   local r, g, b = H(th.win)
   t.bg:SetColorTexture(r, g, b, 0.97)
+  TintWash(t.washTop, t.washBottom, th, 0.97)
   t.title:SetTextColor(H(th.text))
   t.body:SetTextColor(H(th.dim))
 end
@@ -1481,6 +1593,7 @@ local function GetToast()
   t:SetClampedToScreen(true)
   t.bg = t:CreateTexture(nil, "BACKGROUND")
   t.bg:SetAllPoints()
+  t.washTop, t.washBottom = MakeWash(t, 1)
   t.stripe = t:CreateTexture(nil, "ARTWORK")
   t.stripe:SetPoint("TOPLEFT")
   t.stripe:SetPoint("BOTTOMLEFT")
@@ -1544,12 +1657,15 @@ end
 -- ---------------------------------------------------------------------------
 ns.OnRecord = function(conv, rec)
   if not W.win or conv.key == "hidden" then return end
+  -- before the "hidden from the list" check: the top drawer can watch those too
+  if ns.TopDrawerRecord then ns.Safe(ns.TopDrawerRecord, conv, rec) end
   local active = W.selected[conv.key] and true or false
   local isWhisper = conv.key:find("^w:") ~= nil or conv.key == "whisperx"
   if cfg.hidden[conv.key] then return end     -- hidden channels: no counts, pop-ups or wake-ups
+  local inDrawer = ns.TopDrawerShows and ns.TopDrawerShows(conv)
   if active then
     ns.RenderAppend(rec)
-  elseif not rec.old then
+  elseif not rec.old and not inDrawer then
     conv.unread = conv.unread + 1
     if rec.mention or (isWhisper and not rec.mine) then conv.mention = conv.mention + 1 end
   end
@@ -1558,7 +1674,8 @@ ns.OnRecord = function(conv, rec)
   if rec.old or rec.mine then return end
   if cfg.wakeOnMessage and not conv.feed then ns.Wake() end
 
-  local visible = active and not W.idle and not W.minimized
+  -- the drawer's text stays on screen while the window is faded, so it counts either way
+  local visible = (active and not W.idle and not W.minimized) or inDrawer
   if ns.Alert then ns.Safe(ns.Alert, conv, rec, visible, isWhisper) end
 end
 
@@ -1834,6 +1951,7 @@ end
 function ns.ApplyIdle(on)
   if on == W.idle then return end
   W.idle = on
+  if ns.TopDrawerIdle then ns.TopDrawerIdle(on) end
   if on then
     W.alphaTarget = max(0, min(1, cfg.idleAlpha or 0))
     W.win:EnableMouse(false)
@@ -1894,6 +2012,7 @@ local function IdleCheck(dt)
   if not active and ns.CopyOpen and ns.CopyOpen() then active = true end
   if not active and W.chrome:IsShown() then
     active = (W.members:IsShown() and W.members:IsMouseOver()) or (W.sideTab:IsShown() and W.sideTab:IsMouseOver())
+      or (ns.TopDrawerMouseOver and ns.TopDrawerMouseOver())
   end
   if not active then
     local getActive = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow) or _G.ChatEdit_GetActiveWindow
@@ -2037,7 +2156,9 @@ end
 
 local function Tick(self, dt)
   AnimateAlpha(dt)
+  AnimateSlide(dt)
   AnimateDrawer(dt)
+  if ns.TopDrawerTick then ns.Safe(ns.TopDrawerTick, dt) end
   if #W.toasts > 0 then ToastTick() end
   W.acc = (W.acc or 0) + dt
   if W.acc < 0.1 then return end
@@ -2068,10 +2189,10 @@ local function Tick(self, dt)
 
   if W.smf:IsShown() then
     local scrolled = (W.smf:GetScrollOffset() or 0) > 0
-    W.jump:SetShown(scrolled and not W.idle)
+    W.jump:SetShown(scrolled and not W.idle and not W.slide)
   end
   local eb = ActiveEditBox()
-  W.placeholder:SetShown(not (eb and eb:IsShown()) and not W.idle and not W.minimized)
+  W.placeholder:SetShown(not (eb and eb:IsShown()) and not W.idle)
 
   if W.slow >= 1 then
     W.slow = 0
@@ -2108,6 +2229,7 @@ function ns.ApplyFont()
     if size and not e.fs.keepFont then e.fs:SetFont(path, size, flags or "") end
   end
   W.smf:SetFont(path, cfg.fontSize, "")
+  if ns.TopDrawerFont then ns.TopDrawerFont(path) end
   ns.SetupEditBoxes()
 end
 
@@ -2151,6 +2273,7 @@ function ns.BuildWindow()
   local bg = chrome:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   RegTex(bg, "win")
+  ns.AddWash(chrome, 1)
   MakeBorder(chrome)
 
   -- header -----------------------------------------------------------------
@@ -2176,6 +2299,7 @@ function ns.BuildWindow()
     win:StopMovingOrSizing()
     SavePosition()
     PlaceDrawer()
+    if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
   end)
 
   W.btnRail = MiniButton(head, "<", 20, 18, function() ns.ToggleRail() end, "Show / hide the channel list")
@@ -2279,6 +2403,7 @@ function ns.BuildWindow()
   local mshade = mem:CreateTexture(nil, "BACKGROUND", nil, 1)
   mshade:SetAllPoints()
   RegTex(mshade, "rail")
+  ns.AddWash(mem, 2)
   MakeBorder(mem)
   W.membersTitle = FS(mem, 9, "faint", "")
   W.membersTitle:SetPoint("TOPLEFT", 8, -8)
@@ -2319,6 +2444,7 @@ function ns.BuildWindow()
     SavePosition()
     ns.RefreshRail()
     PlaceDrawer()
+    if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
     if W.membersShown then ns.RefreshMembers() end
   end)
 
@@ -2372,6 +2498,7 @@ function ns.BuildWindow()
   -- initial state ----------------------------------------------------------
   W.railOpen = cfg.rail
   W.membersShown = cfg.members
+  if ns.BuildTopDrawer then ns.BuildTopDrawer() end
   ApplyColors()
   ApplyRail()
   W.drawerCur = W.membersShown and MEMBERS_W or 0

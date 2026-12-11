@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0
+- New: an optional top drawer that rolls up from the title bar, to keep an eye on other chat. Switch it on
+  in Settings > Window and pick what it shows: loot, system, whispers, say, guild, group or any channel.
+- Open it with the arrow on top of the window and drag its top edge to set the height. Both are
+  remembered. What it shows while open counts as read.
+- The top drawer stays open when the window is minimized, at the same height, and comes down with it.
+- Minimizing now keeps the input line where it is, with the title bar resting on top of it, so the two
+  no longer overlap.
+- Minimizing and restoring now slide instead of snapping.
+- New: four more themes: Alliance, Horde, Fel and Rose.
+- Window backgrounds now fade in their theme's colours. They stay dark and follow the background
+  opacity setting.
+- Point at a theme in Settings > Look to preview it before choosing it.
+- The settings tabs are now separate, so their names no longer run together, and the settings window
+  keeps one size.
+- Shorter login message.
+
 ## 1.0.0
 - New: right-click a name in the members / recent speakers drawer for whisper, group invite, guild
   invite, add friend, ignore, who, and copy name, plus promote and remove when you lead the group.

@@ -9,7 +9,7 @@ local floor, max, min = math.floor, math.max, math.min
 
 local BLANK = "Interface\\Buttons\\WHITE8X8"
 local MEDIA = "Interface\\AddOns\\Blizzcord\\media\\"
-local PANEL_W, PANEL_H = 300, 348
+local PANEL_W, PANEL_H = 300, 378      -- one size for every tab
 local INNER_W = PANEL_W - 24
 local TOP = 54                -- title bar + tab bar
 
@@ -235,20 +235,210 @@ local function Redraw()
 end
 
 -- ---------------------------------------------------------------------------
+-- Theme preview: a small picture of the chat window in a theme's colours, shown
+-- beside the settings while the mouse is on that theme. Drawn from the theme table,
+-- so a new theme needs nothing here.
+-- ---------------------------------------------------------------------------
+local PREV_W, PREV_H = 250, 180
+local CAP_H, HEAD_H, COMP_H, RAIL_W = 22, 20, 24, 72
+
+local function NewPreview(parent)
+  local f = CreateFrame("Frame", "BlizzcordThemePreview", parent)
+  f:SetFrameStrata("TOOLTIP")
+  f:SetSize(PREV_W, PREV_H)
+  f:SetClampedToScreen(true)
+  f:Hide()
+  local tex, texts = {}, {}
+
+  local function Box(name, layer, sub, left, top, width, height)
+    local t = f:CreateTexture(nil, layer, nil, sub)
+    t:SetPoint("TOPLEFT", left, -top)
+    t:SetSize(width, height)
+    tex[name] = t
+  end
+  -- `width` keeps a wide chat font inside its part of the picture
+  local function Text(name, size, left, top, width)
+    local fs = f:CreateFontString(nil, "OVERLAY")
+    fs:SetPoint("TOPLEFT", left, -top)
+    fs:SetJustifyH("LEFT")
+    fs:SetWidth(width)
+    fs:SetHeight(size + 2)
+    fs:SetWordWrap(false)
+    texts[name] = { fs = fs, size = size }
+  end
+
+  local winH = PREV_H - CAP_H
+  local bodyTop, compTop = CAP_H + HEAD_H, PREV_H - COMP_H
+  local bodyH = compTop - bodyTop
+
+  -- caption: its own dark strip, so the name reads the same for every theme
+  Box("cap", "BACKGROUND", 0, 0, 0, PREV_W, CAP_H)
+  Text("name", 12, 8, 5, 140)
+  Text("hint", 10, 150, 6, PREV_W - 158)
+
+  Box("win", "BACKGROUND", 0, 0, CAP_H, PREV_W, winH)
+  local washTop, washBottom = ns.MakeWash(f, 1)
+  for _, t in ipairs({ washTop, washBottom }) do
+    t:ClearAllPoints()
+    t:SetPoint("TOPLEFT", 0, -CAP_H)
+    t:SetSize(PREV_W, winH)
+  end
+  Box("head", "BACKGROUND", 2, 0, CAP_H, PREV_W, HEAD_H)
+  Box("rail", "BACKGROUND", 2, 0, bodyTop, RAIL_W, bodyH)
+  Box("comp", "BACKGROUND", 2, 0, compTop, PREV_W, COMP_H)
+  Box("input", "BACKGROUND", 3, 6, compTop + 4, PREV_W - 12, COMP_H - 8)
+  Box("active", "BACKGROUND", 4, 0, bodyTop + 18, RAIL_W, 16)
+  Box("bar", "ARTWORK", 0, 0, bodyTop + 18, 2, 16)
+  Box("headSep", "BORDER", 0, 0, bodyTop, PREV_W, 1)
+  Box("railSep", "BORDER", 0, RAIL_W, bodyTop, 1, bodyH)
+  Box("compSep", "BORDER", 0, 0, compTop, PREV_W, 1)
+  Box("edgeTop", "BORDER", 1, 0, CAP_H, PREV_W, 1)
+  Box("edgeBottom", "BORDER", 1, 0, PREV_H - 1, PREV_W, 1)
+  Box("edgeLeft", "BORDER", 1, 0, CAP_H, 1, winH)
+  Box("edgeRight", "BORDER", 1, PREV_W - 1, CAP_H, 1, winH)
+  Box("jump", "ARTWORK", 0, PREV_W - 90, compTop - 18, 84, 14)
+
+  local railText, chatText = RAIL_W - 8, PREV_W - RAIL_W - 9
+  Text("title", 12, 8, CAP_H + 4, 50)
+  Text("topic", 10, 60, CAP_H + 6, 150)
+  Text("group1", 8, 7, bodyTop + 7, railText)
+  Text("row1", 11, 7, bodyTop + 20, railText)
+  Text("row2", 11, 7, bodyTop + 36, railText)
+  Text("group2", 8, 7, bodyTop + 57, railText)
+  Text("row3", 11, 7, bodyTop + 69, railText)
+  for i = 1, 6 do Text("line" .. i, 11, RAIL_W + 7, bodyTop + 5 + (i - 1) * 15, chatText) end
+  Text("jumpText", 9, PREV_W - 90, compTop - 16, 84)
+  texts.jumpText.fs:SetJustifyH("CENTER")
+  Text("placeholder", 11, 14, compTop + 7, PREV_W - 28)
+
+  function f:Paint(key)
+    local th = ns.THEMES[key]
+    local ba = (cfg.bgAlpha >= 0) and cfg.bgAlpha or th.bga
+    local font = ns.FontPath()
+    local function Fill(name, hex, a)
+      local r, g, b = H(hex)
+      tex[name]:SetColorTexture(r, g, b, a)
+    end
+    local function Raw(name, rgba) tex[name]:SetColorTexture(unpack(rgba)) end
+    local function Write(name, hex, text)
+      local t = texts[name]
+      t.fs:SetFont(font, t.size, "")
+      t.fs:SetTextColor(H(hex))
+      t.fs:SetText(text)
+    end
+    local function Chat(ctype, fallback)
+      local info = _G.ChatTypeInfo and _G.ChatTypeInfo[ctype]
+      return info and ns.RGB2Hex(info.r, info.g, info.b) or fallback
+    end
+
+    Fill("cap", "101114", 0.97)
+    Write("name", "FFFFFF", th.label)
+    Write("hint", "9A9EA6", cfg.theme == key and "In use" or "Click to use")
+
+    Fill("win", th.win, ba)
+    ns.TintWash(washTop, washBottom, th, ba)
+    Fill("head", th.head, ns.SectionAlpha(ba, th.hk))
+    Fill("rail", th.rail, ns.SectionAlpha(ba, th.rk))
+    Fill("comp", th.head, ns.SectionAlpha(ba, th.ck))
+    Raw("input", th.inbg)
+    Raw("active", th.activebg)
+    local guild, whisper = Chat("GUILD", "40ff40"), Chat("WHISPER", "ff80ff")
+    Fill("bar", guild, 1)
+    for _, name in ipairs({ "headSep", "railSep", "compSep" }) do Raw(name, th.sep) end
+    for _, name in ipairs({ "edgeTop", "edgeBottom", "edgeLeft", "edgeRight" }) do Raw(name, th.border) end
+    Fill("jump", th.accent, 0.9)
+
+    Write("title", th.text, "Guild")
+    Write("topic", th.dim, "Guild chat")
+    Write("group1", th.faint, "SOCIAL")
+    Write("row1", guild, "G  Guild")
+    Write("row2", th.dim, "|cff" .. guild .. "O|r  Officers")
+    Write("group2", th.faint, "WHISPERS")
+    Write("row3", th.dim, "|cff" .. whisper .. "@|r  Vexa")
+
+    local function Who(class, time, name)
+      local icon = cfg.showIcon and ns.ClassIcon(class, 12, th) or ""
+      if icon ~= "" then icon = icon .. " " end
+      return icon .. "|cff" .. th.faint .. time .. "|r |cff" .. (ns.ClassHex(class) or th.text) .. name .. "|r"
+    end
+    Write("line1", th.text, Who("SHAMAN", "8:04", "Ragnok"))
+    Write("line2", th.text, "   Raid at 8, bring flasks")
+    Write("line3", th.text, Who("ROGUE", "8:05", "Vexa"))
+    Write("line4", th.text, "   |cff" .. th.gold .. "Aria|r, you coming?")
+    Write("line5", th.text, Who("DRUID", "8:06", "Aria"))
+    Write("line6", whisper, "   wouldn't miss it")
+    Write("jumpText", th.onAccent, "Jump to present")
+    Write("placeholder", th.faint, "Press Enter to chat")
+    self.key = key
+  end
+
+  return f
+end
+
+-- Beside the settings panel, on the side away from the middle of the screen's near edge.
+local function ShowPreview(f, key, near)
+  f:Paint(key)
+  f:ClearAllPoints()
+  local cx = S.panel:GetCenter()
+  if cx and cx < UIParent:GetWidth() / 2 then
+    f:SetPoint("TOPLEFT", near, "TOPLEFT", S.panel:GetRight() - near:GetLeft() + 6, 0)
+  else
+    f:SetPoint("TOPRIGHT", near, "TOPLEFT", S.panel:GetLeft() - near:GetLeft() - 6, 0)
+  end
+  f:Show()
+end
+
+-- The themes, four to a row, each with a dot of its accent colour. Returns the height used.
+local function ThemePicker(parent, y)
+  local cols, gap, rowH = 4, 2, 21
+  local w = (INNER_W - gap * (cols - 1)) / cols
+  local preview = NewPreview(parent)
+  for i, key in ipairs(ns.THEME_ORDER) do
+    local theme = ns.THEMES[key]
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, 19)
+    b:SetPoint("TOPLEFT", 12 + ((i - 1) % cols) * (w + gap), -(y + floor((i - 1) / cols) * rowH))
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints()
+    b.dot = b:CreateTexture(nil, "ARTWORK")
+    b.dot:SetTexture(MEDIA .. "dot.tga")
+    b.dot:SetSize(8, 8)
+    b.dot:SetPoint("LEFT", 5, 0)
+    b.dot:SetVertexColor(H(theme.accent))
+    b.fs = FS(b, 11, "dim", "")
+    b.fs:SetPoint("LEFT", 17, 0)
+    b.fs:SetWidth(w - 19)
+    b.fs:SetHeight(14)
+    b.fs:SetWordWrap(false)
+    b.fs:SetText(theme.label)
+    b.theme = key
+    b:SetScript("OnClick", function()
+      ns.Set("theme", key)
+      ns.ApplyTheme()
+      Refresh()
+      if preview:IsShown() then preview:Paint(key) end
+    end)
+    b:SetScript("OnEnter", function(self) ShowPreview(preview, key, self) end)
+    b:SetScript("OnLeave", function() preview:Hide() end)
+    OnRefresh(function()
+      local th = ns.Theme()
+      local on = cfg.theme == key
+      b.bg:SetColorTexture(unpack(on and th.activebg or th.inbg))
+      b.fs:SetTextColor(H(on and th.text or th.dim))
+    end)
+  end
+  return math.ceil(#ns.THEME_ORDER / cols) * rowH
+end
+
+-- ---------------------------------------------------------------------------
 -- Pages
 -- ---------------------------------------------------------------------------
 local PAGES = {}
 
 function PAGES.look(p)
   local y = 6
-  Label(p, "Theme", y)
-  local themeOpts = {}
-  for _, k in ipairs(ns.THEME_ORDER) do themeOpts[#themeOpts + 1] = { ns.THEMES[k].label, k } end
-  Segment(p, y + 15, themeOpts, function() return cfg.theme end, function(v)
-    ns.Set("theme", v)
-    ns.ApplyTheme()
-  end)
-  y = y + 46
+  Label(p, "Theme  (point at one to preview it)", y)
+  y = y + 15 + ThemePicker(p, y + 15) + 8
 
   Label(p, "Class icon style", y)
   Segment(p, y + 15, { { "Theme", "auto" }, { "Modern", "modern" }, { "Midnight", "midnight" } },
@@ -328,24 +518,99 @@ function PAGES.chat(p)
 end
 
 function PAGES.window(p)
-  local y = 6
+  local y = 4
   Toggle(p, y, "Lock position and size", function() return cfg.locked end,
     function(v) ns.Set("locked", v); ns.ApplyLock() end)
-  y = y + 32
-  Toggle(p, y, "Fade when idle", function() return cfg.fade end, function(v) ns.Set("fade", v) end)
   y = y + 24
+  Toggle(p, y, "Fade when idle", function() return cfg.fade end, function(v) ns.Set("fade", v) end)
+  y = y + 22
   Toggle(p, y, "Collapse channel list when idle", function() return cfg.idleCollapse end,
     function(v) ns.Set("idleCollapse", v) end)
-  y = y + 30
+  y = y + 26
   Slider(p, y, "Opacity while idle", 0, 100, 5,
     function() return floor((cfg.idleAlpha or 0) * 100 + 0.5) end,
     function(v) ns.SetIdleAlpha(v / 100) end,
     function(v) return v == 0 and "text only" or (floor(v + 0.5) .. "%") end)
-  y = y + 40
+  y = y + 36
   Slider(p, y, "Idle after", 2, 60, 1,
     function() return cfg.fadeDelay end,
     function(v) ns.Set("fadeDelay", floor(v + 0.5)) end,
     function(v) return floor(v + 0.5) .. " s" end)
+  y = y + 36
+
+  local line = p:CreateTexture(nil, "BORDER")
+  line:SetPoint("TOPLEFT", 12, -y)
+  line:SetPoint("TOPRIGHT", -12, -y)
+  line:SetHeight(1)
+  RegTex(line, "sep")
+  y = y + 4
+  Toggle(p, y, "Top drawer", function() return cfg.topDrawer end,
+    function(v) ns.SetTopDrawerEnabled(v) end,
+    "A drawer that rolls up from the title bar, to keep an eye on other chat. Open it with the arrow on top of the window and drag its top edge to resize it. What it shows while open counts as read.")
+  y = y + 24
+
+  -- what the drawer shows: a switch for each, three to a row, only while it is on.
+  -- The panel keeps its size, so a very long list scrolls.
+  local label = Label(p, "Show in the drawer", y)
+  local first, cols, rowH, gap = y + 16, 3, 21, 2
+  local chipW = (INNER_W - gap * (cols - 1)) / cols
+  local rows = floor((PANEL_H - TOP - first - 4) / rowH)
+  local chips, offset = {}, 0
+
+  local function Chip(i)
+    local b = CreateFrame("Button", nil, p)
+    b:SetSize(chipW, 19)
+    b:SetPoint("TOPLEFT", 12 + ((i - 1) % cols) * (chipW + gap), -(first + floor((i - 1) / cols) * rowH))
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints()
+    b.dot = b:CreateTexture(nil, "ARTWORK")
+    b.dot:SetSize(7, 7)
+    b.dot:SetPoint("LEFT", 5, 0)
+    b.fs = FS(b, 11, "dim", "")
+    b.fs:SetPoint("LEFT", 16, 0)
+    b.fs:SetWidth(chipW - 18)
+    b.fs:SetHeight(14)
+    b.fs:SetWordWrap(false)
+    b:SetScript("OnClick", function(self)
+      if self.key then
+        ns.SetTopDrawerChoice(self.key, not cfg.topFeeds[self.key])
+        Refresh()
+      end
+    end)
+    chips[i] = b
+    return b
+  end
+
+  local function Fill()
+    local on = cfg.topDrawer and true or false
+    local choices = on and ns.TopDrawerChoices() or {}
+    local hidden = max(0, math.ceil(#choices / cols) - rows)
+    offset = max(0, min(offset, hidden))
+    label:SetShown(on)
+    label:SetText(hidden > 0 and "Show in the drawer (scroll for more)" or "Show in the drawer")
+    local th = ns.Theme()
+    local shown = max(0, min(#choices - offset * cols, rows * cols))
+    for i = 1, shown do
+      local choice = choices[offset * cols + i]
+      local b = chips[i] or Chip(i)
+      local picked = cfg.topFeeds[choice.key] and true or false
+      b.key = choice.key
+      b.bg:SetColorTexture(unpack(picked and th.activebg or th.inbg))
+      b.dot:SetTexture(MEDIA .. (picked and "dot.tga" or "ring.tga"))
+      b.dot:SetVertexColor(H(picked and th.accent or th.faint))
+      b.fs:SetText(choice.label)
+      b.fs:SetTextColor(H(picked and th.text or th.dim))
+      b:Show()
+    end
+    for i = shown + 1, #chips do chips[i]:Hide() end
+  end
+
+  p:EnableMouseWheel(true)
+  p:SetScript("OnMouseWheel", function(_, delta)
+    offset = offset - delta
+    Fill()
+  end)
+  OnRefresh(Fill)
 end
 
 -- Show / hide and reorder the channel list.
@@ -577,6 +842,41 @@ local function ShowTab(id)
   Refresh()
 end
 
+-- The tabs are separate boxes, each as wide as its name needs. A wide chat font gets a
+-- smaller size here so all of them still fit.
+local TAB_GAP, TAB_EDGE, TAB_PAD = 3, 6, 6
+
+local function LayoutTabs()
+  local avail = PANEL_W - TAB_EDGE * 2 - TAB_GAP * (#TABS - 1)
+  local widths, sum
+  for size = 11, 9, -1 do
+    widths, sum = {}, 0
+    for i, t in ipairs(TABS) do
+      local fs = S.tabs[t[1]].fs
+      fs:SetFont(ns.FontPath(), size, "")
+      widths[i] = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
+      sum = sum + widths[i]
+    end
+    if sum + TAB_PAD * #TABS <= avail then break end
+  end
+  local x = TAB_EDGE
+  for i, t in ipairs(TABS) do
+    local w = avail / #TABS
+    if sum > 0 then
+      if sum + TAB_PAD * #TABS <= avail then
+        w = widths[i] + (avail - sum) / #TABS       -- the same room beside every name
+      else
+        w = widths[i] * avail / sum
+      end
+    end
+    local b = S.tabs[t[1]]
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", x, -28)
+    b:SetWidth(w)
+    x = x + w + TAB_GAP
+  end
+end
+
 local function Build()
   if S.built then return end
   local p = CreateFrame("Frame", "BlizzcordSettings", UIParent)
@@ -590,6 +890,7 @@ local function Build()
   local bg = p:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   RegTex(bg, "panel")
+  ns.AddWash(p, 1, 0.85)
   local function edge(p1, p2, horiz)
     local t = p:CreateTexture(nil, "BORDER")
     t:SetPoint(p1)
@@ -608,19 +909,22 @@ local function Build()
   local close = ns.MiniButton(p, "x", 20, 18, function() p:Hide() end, "Close")
   close:SetPoint("TOPRIGHT", -4, -5)
 
-  local w = (PANEL_W - 2) / #TABS
-  for i, t in ipairs(TABS) do
+  for _, t in ipairs(TABS) do
     local b = CreateFrame("Button", nil, p)
-    b:SetSize(w, 22)
-    b:SetPoint("TOPLEFT", 1 + (i - 1) * w, -28)
+    b:SetHeight(22)
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints()
     b.fs = FS(b, 11, "dim", "")
     b.fs:SetPoint("CENTER")
     b.fs:SetJustifyH("CENTER")
     b.fs:SetText(t[2])
     b.line = b:CreateTexture(nil, "ARTWORK")
-    b.line:SetPoint("BOTTOMLEFT", 6, 0)
-    b.line:SetPoint("BOTTOMRIGHT", -6, 0)
+    b.line:SetPoint("BOTTOMLEFT")
+    b.line:SetPoint("BOTTOMRIGHT")
     b.line:SetHeight(2)
+    b.hover = b:CreateTexture(nil, "HIGHLIGHT")
+    b.hover:SetAllPoints()
+    b.hover:SetColorTexture(1, 1, 1, 0.06)
     b:SetScript("OnClick", function() ShowTab(t[1]) end)
     S.tabs[t[1]] = b
 
@@ -633,8 +937,10 @@ local function Build()
   end
   OnRefresh(function()
     local th = ns.Theme()
+    LayoutTabs()
     for id, b in pairs(S.tabs) do
       local on = S.pages[id]:IsShown()
+      b.bg:SetColorTexture(unpack(on and th.activebg or th.inbg))
       b.fs:SetTextColor(H(on and th.text or th.dim))
       b.line:SetColorTexture(H(th.accent))
       b.line:SetShown(on)

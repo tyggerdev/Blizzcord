@@ -24,6 +24,7 @@ local function Build()
   local bg = f:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   ns.RegTex(bg, "panel")
+  ns.AddWash(f, 1, 0.85)
   for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
                        { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
     local t = f:CreateTexture(nil, "BORDER")

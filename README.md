@@ -27,13 +27,17 @@ captures from the game, so fonts and spacing can differ slightly.*
 
 <img src=".previews/3-members.png" width="740" alt="The recent speakers drawer beside General chat">
 
-**Themes**
+**Top drawer**, with the window open and minimized
 
-<img src=".previews/4-themes.png" width="900" alt="The Dark, Glass, Midnight and Ember themes">
+<img src=".previews/6-top-drawer.png" width="900" alt="The top drawer showing loot and whispers, above the open window and above the minimized one">
 
-**Settings** (Glass theme)
+**Eight themes**
 
-<img src=".previews/5-settings.png" width="900" alt="The Look, Chat and Alerts settings tabs">
+<img src=".previews/4-themes.png" width="900" alt="The Dark, Glass, Midnight, Ember, Alliance, Horde, Fel and Rose themes">
+
+**Settings** (Alliance theme), with a theme being previewed
+
+<img src=".previews/5-settings.png" width="900" alt="A Horde theme preview beside the Look, Window and Alerts settings tabs">
 
 ## Features
 - **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
@@ -46,8 +50,10 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Several channels at once:** click the round indicators, or Ctrl / Shift / Alt-click.
 - **Grouped or one-line messages**, with class icons, levels (when known), full names on Forever, and a
   choice of separators between speakers.
-- **Four themes** (Dark, Glass, Midnight, Ember), font and text size, background opacity, fade when idle,
-  window lock.
+- **Eight themes** (Dark, Glass, Midnight, Ember, Alliance, Horde, Fel, Rose), each fading its own
+  colours through the window background, with a preview when you point at one.
+- **Your window:** font and text size, background opacity, fade when idle, lock, and a minimize that
+  slides down to the title bar and input line.
 - **Alerts:** optional pop-ups and sounds for whispers, your name, your own alert words and raid
   warnings, with quiet options for combat and instances.
 - **Feeds:** choose where NPC chatter, XP, achievements, notices and addon messages go, or hide them.
@@ -57,6 +63,9 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Right-click a name** in the drawer or on a whisper conversation to invite to your group or guild, add
   as a friend, ignore, look them up or copy the name. Right-clicking a name in the messages opens the
   game's own menu, with **Invite to guild** added.
+- **Top drawer** (optional): switch it on in the Window settings, pick what it shows (loot, system,
+  whispers, guild, any channel), and roll it up from the title bar to watch those beside your chat. It
+  stays open when the window is minimized, and what you see there counts as read.
 
 ## Install
 

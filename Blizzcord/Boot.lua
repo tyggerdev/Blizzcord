@@ -47,7 +47,7 @@ local function Boot()
   end
   C_Timer.After(10, function() ns.Safe(ns.RestoreSelection, true) end)
   ns.ApplyTheme()
-  ns.Print(format("v%s loaded. /blizzcord for options. If something looks wrong: /blizzcord stock on brings Blizzard's chat back.", ns.VERSION))
+  ns.Print(format("v%s loaded. /blizzcord for options.", ns.VERSION))
 end
 
 local ev = CreateFrame("Frame")
@@ -244,7 +244,7 @@ local function OnOff(arg, current)
 end
 
 local HELP = {
-  "/blizzcord theme dark|glass|midnight|ember",
+  "/blizzcord theme dark|glass|midnight|ember|alliance|horde|fel|rose",
   "/blizzcord layout grouped|line",
   "/blizzcord toast <seconds>   (0 = stay until clicked)",
   "/blizzcord settings   (or the gear in the title bar)   /blizzcord copy",
@@ -266,7 +266,7 @@ local function Slash(msg)
       ns.Set("theme", arg)
       ns.ApplyTheme()
     else
-      ns.Print("themes: dark, glass, midnight, ember")
+      ns.Print("themes: " .. table.concat(ns.THEME_ORDER, ", "))
     end
   elseif cmd == "layout" then
     arg = arg:lower()
@@ -377,6 +377,7 @@ local function Slash(msg)
     W.win:ClearAllPoints()
     W.win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", ns.DEFAULTS.x, ns.DEFAULTS.y)
     W.win:SetSize(ns.DEFAULTS.width, ns.DEFAULTS.height)
+    ns.SetMinimized(W.minimized, false)        -- a minimized window stays minimized
     ns.Print("window position and size reset.")
   elseif cmd == "debug" then
     local s = ns.stats

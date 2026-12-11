@@ -5,15 +5,19 @@
 local ADDON, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.0.0"
+ns.VERSION = "1.1.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
-  theme        = "dark",      -- dark | glass | midnight | ember
+  theme        = "dark",      -- a key of ns.THEMES (Themes.lua)
   layout       = "grouped",   -- grouped | line
   separator    = "none",      -- between speakers: none | line | gap | name | bar
   rail         = true,        -- channel list expanded
   members      = false,       -- member panel shown
+  topDrawer    = false,       -- the drawer that rolls up from the title bar (Settings > Window)
+  topOpen      = false,       -- ... rolled out
+  topHeight    = 140,         -- ... how tall, as you dragged it
+  topFeeds     = { loot = true, system = true },   -- ... what it shows ("whispers" = all of them)
   minimized    = false,
   fade         = false,       -- fade the window chrome when idle (off by default)
   fadeDelay    = 5,           -- seconds without mouse / typing before idle
@@ -73,7 +77,7 @@ function ns.Set(key, value)
   BlizzcordDB[key] = value
 end
 
--- Table settings are replaced, never edited in place (the defaults must stay empty).
+-- Table settings are replaced, never edited in place (the defaults must stay as they are).
 function ns.SetEntry(key, entry, value)
   local t = {}
   for k, v in pairs(cfg[key]) do t[k] = v end
