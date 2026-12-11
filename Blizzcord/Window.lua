@@ -11,7 +11,7 @@ local format, floor, max, min = string.format, math.floor, math.max, math.min
 local H = ns.Hex2RGB
 
 local W = { railOpen = true, railW = 142, railOffset = 0, active = nil, idle = false,
-            alphaCur = 1, alphaTarget = 1, toasts = {}, lastRec = nil, selected = {}, merged = false }
+            alphaCur = 1, alphaTarget = 1, toasts = {}, rules = {}, lastRec = nil, selected = {}, merged = false }
 ns.W = W
 
 local DEFAULT_FONT = "Fonts\\ARIALN.TTF"
@@ -309,8 +309,36 @@ local function Strip(height, width, hex)
     height, width, floor(r * 255 + 0.5), floor(g * 255 + 0.5), floor(b * 255 + 0.5))
 end
 
--- `text` followed by a thin line to the right edge, when there is room for one.
-local function WithRule(text, th)
+-- The message frame's own record of its newest line.
+local function NewestEntry()
+  local hb = W.smf.historyBuffer
+  return hb and hb.GetEntryAtIndex and hb:GetEntryAtIndex(1)
+end
+
+-- The same for the visible line `fs`, number `i` from the bottom.
+local function LineEntry(i, fs)
+  if fs.messageInfo then return fs.messageInfo end
+  local hb = W.smf.historyBuffer
+  return hb and hb.GetEntryAtIndex and hb:GetEntryAtIndex(i + (W.smf:GetScrollOffset() or 0))
+end
+
+-- Remember which message the newest line belongs to, for the react button.
+local function TagLine(rec)
+  local entry = NewestEntry()
+  if entry then entry.bzRec = rec end
+end
+
+-- Separator lines are textures laid over the chat rows, never pictures inside the
+-- text: a picture even slightly too wide for its row gets cut off by the game, which
+-- then prints its code ("|TInterface\Buttons\...") instead.
+-- Mark the newest row for a line starting `left` pixels along it.
+local function TagRule(left)
+  local entry = NewestEntry()
+  if entry then entry.bzRule = left end
+end
+
+-- Where a line goes after `text`: just past its end.
+local function AfterText(text)
   if not W.ruler then
     W.ruler = W.win:CreateFontString(nil, "OVERLAY")
     W.ruler:Hide()
@@ -318,17 +346,47 @@ local function WithRule(text, th)
   local m = W.ruler
   m:SetFont(FontPath(), cfg.fontSize, "")
   m:SetText(text)
-  local used = (m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth()
-  local room = floor((W.smf:GetWidth() or 0) - used - 14)
-  if room < 24 then return text end
-  return text .. " " .. Strip(1, room, th.faint)
+  return floor((m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth()) + 6
 end
 
--- Remember which message the newest line belongs to, for the react button.
-local function TagLine(rec)
-  local hb = W.smf.historyBuffer
-  local entry = hb and hb.GetEntryAtIndex and hb:GetEntryAtIndex(1)
-  if entry then entry.bzRec = rec end
+-- Lays the lines over whichever rows are showing; runs every frame so they stay with
+-- their rows through scrolling, new messages and resizing.
+local function PlaceRules()
+  local smf = W.smf
+  local lines = smf.visibleLines
+  if type(lines) ~= "table" then return end
+  local rules = W.rules
+  local n = 0
+  local sep = cfg.separator
+  if (sep == "line" or sep == "name") and smf:IsShown() then
+    local width = smf:GetWidth() or 0
+    for i = 1, #lines do
+      local fs = lines[i]
+      local entry = fs:IsShown() and LineEntry(i, fs)
+      local left = entry and entry.bzRule
+      local room = left and floor(width - 8 - left)
+      -- a line after a name needs some length to be worth drawing
+      if room and room >= (left > 0 and 24 or 1) then
+        n = n + 1
+        local t = rules[n]
+        if not t then
+          t = smf:CreateTexture(nil, "ARTWORK")
+          t:SetHeight(1)
+          rules[n] = t
+        end
+        local hex = ns.Theme().faint
+        if t.row ~= fs or t.left ~= left or t.room ~= room or t.hex ~= hex then
+          t.row, t.left, t.room, t.hex = fs, left, room, hex
+          t:ClearAllPoints()
+          t:SetPoint("LEFT", fs, "LEFT", left, 0)
+          t:SetWidth(room)
+          t:SetColorTexture(H(hex))
+        end
+        t:Show()
+      end
+    end
+  end
+  for i = n + 1, #rules do rules[i]:Hide() end
 end
 
 -- The reactions under a message; each one can be clicked to add or take back yours.
@@ -397,7 +455,8 @@ local function RenderRec(rec, prev)
   local starts = not SameGroup(prev, rec)
   if starts and prev then
     if sep == "line" then
-      smf:AddMessage(Strip(1, max(1, floor((smf:GetWidth() or 0) - 8)), th.faint), 1, 1, 1)
+      smf:AddMessage(" ", 1, 1, 1)
+      TagRule(0)
     elseif sep == "gap" then
       smf:AddMessage(" ", 1, 1, 1)
     end
@@ -433,17 +492,17 @@ local function RenderRec(rec, prev)
     if cfg.layout == "line" then
       -- same order as the grouped header: [channel] icon time (level) First Last: text
       local line = format("%s%s%s%s: %s", edge, bar, srcShort, HeaderString(rec, th, true), body)
-      if sep == "name" and starts then line = WithRule(line, th) end
       smf:AddMessage(line, tr, tg, tb)
       TagLine(rec)
+      if sep == "name" and starts then TagRule(AfterText(line)) end
     else
       if starts then
         -- one channel: icon time (level) First Last.
         -- several: the channel on its own line, then icon time (level) First Last
         local first, second = edge .. HeaderString(rec, th), nil
         if srcLabel ~= "" then first, second = edge .. srcLabel, first end
-        if sep == "name" then first = WithRule(first, th) end
         smf:AddMessage(first, tr, tg, tb)
+        if sep == "name" then TagRule(AfterText(first)) end
         if second then smf:AddMessage(second, tr, tg, tb) end
       end
       smf:AddMessage(edge .. INDENT .. bar .. body, tr, tg, tb)
@@ -505,7 +564,6 @@ function ns.RenderAll()
   if ns.RenderTopDrawer then ns.RenderTopDrawer() end   -- same theme, font and name settings
   smf:Clear()
   W.lastRec = nil
-  W.ruleWidth = smf:GetWidth()          -- divider lines are drawn to this width
   local th = ns.Theme()
   W.merged = ns.SelectedCount() > 1
   if W.merged then
@@ -2046,11 +2104,7 @@ local function MessageUnderMouse()
       local l, b, w, h = fs:GetRect()
       if l and not (issecret(l) or issecret(b) or issecret(w) or issecret(h))
           and x >= l and x <= l + w and y >= b and y <= b + h then
-        local info = fs.messageInfo
-        if not info then
-          local hb = smf.historyBuffer
-          info = hb and hb.GetEntryAtIndex and hb:GetEntryAtIndex(i + (smf:GetScrollOffset() or 0))
-        end
+        local info = LineEntry(i, fs)
         return info and info.bzRec, fs
       end
     end
@@ -2160,6 +2214,7 @@ local function Tick(self, dt)
   AnimateDrawer(dt)
   if ns.TopDrawerTick then ns.Safe(ns.TopDrawerTick, dt) end
   if #W.toasts > 0 then ToastTick() end
+  ns.Safe(PlaceRules)
   W.acc = (W.acc or 0) + dt
   if W.acc < 0.1 then return end
   local d = W.acc
@@ -2178,14 +2233,6 @@ local function Tick(self, dt)
   IdleCheck(d)
   ns.Safe(SendTick)
   ns.Safe(ReactTick, d)
-
-  -- the chat area changed width (resize, channel list): redraw the lines to fit
-  if (cfg.separator == "line" or cfg.separator == "name") and W.smf:IsShown()
-      and math.abs((W.smf:GetWidth() or 0) - (W.ruleWidth or 0)) > 1 then
-    local scroll = W.smf:GetScrollOffset()
-    ns.RenderAll()
-    W.smf:SetScrollOffset(scroll or 0)
-  end
 
   if W.smf:IsShown() then
     local scrolled = (W.smf:GetScrollOffset() or 0) > 0

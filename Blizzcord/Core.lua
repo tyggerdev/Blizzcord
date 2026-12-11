@@ -5,7 +5,7 @@
 local ADDON, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.1.0"
+ns.VERSION = "1.1.1"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {

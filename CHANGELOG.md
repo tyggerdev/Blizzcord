@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+- Fixed: on some screens the "Divider" and "By name" separators showed as lines of code
+  ("|TInterface\Buttons\...") in chat instead of a line.
+
 ## 1.1.0
 - New: an optional top drawer that rolls up from the title bar, to keep an eye on other chat. Switch it on
   in Settings > Window and pick what it shows: loot, system, whispers, say, guild, group or any channel.
