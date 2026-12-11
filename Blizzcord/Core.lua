@@ -5,7 +5,7 @@
 local ADDON, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "0.7.0"
+ns.VERSION = "1.0.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
@@ -41,6 +41,7 @@ ns.DEFAULTS = {
   multiKey     = "ctrl",      -- hold this and click a channel to add it to the view: ctrl | shift | alt
   channelTips  = true,        -- tooltips on the channel list
   recall       = true,        -- Up / Down in the input line bring back messages and commands
+  reactions    = true,        -- react to messages (hidden addon messages, Blizzcord users only)
   popWhisper   = true,        -- alerts: a pop-up and / or a sound for each kind
   popName      = true,
   popWords     = false,

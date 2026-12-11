@@ -10,8 +10,8 @@ A Discord-style chat window for **World of Warcraft**: Forever and Retail.
 Blizzard's chat frames keep running hidden underneath, and Blizzcord shows each message in its own
 compact window. `/blizzcord stock on` brings the normal chat back at any time.
 
-**Status:** early release. Expect rough edges. Blizzcord was built on Forever; Retail support is new,
-so please report anything that looks wrong there.
+Blizzcord was built on Forever. Retail support is newer, so please report anything that looks wrong
+there.
 
 ## Screenshots
 *These are illustrations drawn from the addon's own code, with made-up characters and chat. They are not
@@ -38,6 +38,11 @@ captures from the game, so fonts and spacing can differ slightly.*
 ## Features
 - **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
   Feeds, with unread glow and mention counts. Hide or reorder channels.
+- **Reactions:** hover a message to react to it. Only other Blizzcord users see reactions, and nothing is
+  posted in chat. They work in guild, officer, group, whispers and custom channels, not in Say or the
+  public channels.
+- **Online dots:** whisper conversations show green or grey when the game says whether that person is
+  online (friends, Battle.net friends, guild and group members, or someone who just wrote to you).
 - **Several channels at once:** click the round indicators, or Ctrl / Shift / Alt-click.
 - **Grouped or one-line messages**, with class icons, levels (when known), full names on Forever, and a
   choice of separators between speakers.
@@ -49,6 +54,9 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Up / Down** in the input line bring back your messages (with their channel) and `/` commands.
   Protected commands such as `/cast` and `/target` can only be recalled with the game's own **Alt+Up**.
 - **Copy chat** to the clipboard, and a members / recent speakers drawer: click a name to whisper them.
+- **Right-click a name** in the drawer or on a whisper conversation to invite to your group or guild, add
+  as a friend, ignore, look them up or copy the name. Right-clicking a name in the messages opens the
+  game's own menu, with **Invite to guild** added.
 
 ## Install
 
@@ -76,7 +84,8 @@ The game writes it on logout or `/reload` to a file on your own computer:
 
 `WTF\Account\<account>\<realm>\<character>\SavedVariables\Blizzcord.lua`
 
-Nothing is sent anywhere. The file grows as you play. To erase your history, close the game and delete
+Your history is never sent anywhere. (Reactions are the one thing Blizzcord sends: a short hidden addon
+message to the people in that chat.) The file grows as you play. To erase your history, close the game and delete
 that file and the `Blizzcord.lua.bak` beside it.
 
 ## Reporting a problem

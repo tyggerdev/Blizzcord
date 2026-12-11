@@ -311,6 +311,10 @@ function PAGES.chat(p)
   Toggle(p, y, "Up arrow recalls entries", function() return cfg.recall end,
     function(v) ns.SetRecall(v) end,
     "Up and Down in the input line step through your messages and / commands (use Alt+Up for /cast, /target and other protected commands). While typing, the arrow keys then work on the text instead of moving your character.")
+  y = y + 24
+  Toggle(p, y, "Message reactions", function() return cfg.reactions end,
+    function(v) ns.Set("reactions", v); ns.RenderAll() end,
+    "Hover a message to react to it. Only people using Blizzcord see reactions, and nothing is posted in chat. Works in guild, group, whispers and custom channels, not in Say or the public channels.")
   y = y + 26
   Hint(p, "Time follows the game's chat timestamp and clock settings.", y)
   y = y + 36

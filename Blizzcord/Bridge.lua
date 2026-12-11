@@ -137,7 +137,7 @@ local function NewConv(key, def)
     key = key, label = def.label, tag = def.tag, group = def.group, order = def.order or 50,
     topic = def.topic, feed = def.feed, color = def.color or TypeColor(def.ctype or "SAY"),
     unread = 0, mention = 0, history = {}, ctype = def.ctype,
-    isWhisper = def.isWhisper, who = def.who,
+    isWhisper = def.isWhisper, who = def.who, battleNet = def.battleNet, battleTag = def.battleTag,
   }
   ns.convs[key] = c
   if ns.ArchiveLoad then ns.ArchiveLoad(c) end     -- saved history comes back with the conversation
@@ -249,6 +249,112 @@ function ns.WhisperConv(who)
   })
 end
 
+-- ---------------------------------------------------------------------------
+-- Battle.net friends. The game shows their names as codes ("|Ks5|k") that mean
+-- someone else after the next login, so a chat is remembered by BattleTag and the
+-- current code is looked up whenever it is needed.
+-- ---------------------------------------------------------------------------
+local function Text(v)
+  return type(v) == "string" and not issecret(v) and v ~= "" and v or nil
+end
+
+local function ShortTag(tag)
+  return tag:match("^[^#]+") or tag
+end
+
+local function EachFriend(fn)
+  local api = _G.C_BattleNet
+  if not (api and api.GetFriendAccountInfo and _G.BNGetNumFriends) then return end
+  for i = 1, (BNGetNumFriends() or 0) do
+    local info = api.GetFriendAccountInfo(i)
+    if info then
+      local tag, name = Text(info.battleTag), Text(info.accountName)
+      if tag and name and fn(tag, name) then return end
+    end
+  end
+end
+
+-- This session's name for a BattleTag, or nil.
+function ns.BNetName(tag)
+  local found
+  if tag then
+    EachFriend(function(t, name) if lower(t) == lower(tag) then found = name return true end end)
+  end
+  return found
+end
+
+-- The BattleTag behind one of this session's names, or nil.
+function ns.BNetTag(name)
+  local found
+  if name then
+    EachFriend(function(t, n) if n == name then found = t return true end end)
+  end
+  return found
+end
+
+-- BattleTag and current name of the other side of a Battle.net chat event.
+local function BNetByID(id)
+  local api = _G.C_BattleNet
+  if not (id and api and api.GetAccountInfoByID) then return nil end
+  local ok, info = pcall(api.GetAccountInfoByID, id)
+  if not ok or not info then return nil end
+  return Text(info.battleTag), Text(info.accountName)
+end
+
+-- A line as it can safely be saved: name codes become the BattleTag's name, and
+-- Battle.net links (they point at this session only) become plain text.
+function ns.StableText(s)
+  if type(s) ~= "string" or not (s:find("|K", 1, true) or s:find("|HBNplayer", 1, true)) then return s end
+  s = s:gsub("|HBNplayer.-|h(.-)|h", "%1")
+  local names
+  return (s:gsub("|K%a+%d+|k", function(code)
+    if not names then
+      names = {}
+      EachFriend(function(tag, name) names[name] = ShortTag(tag) end)
+    end
+    return names[code] or "Battle.net friend"
+  end))
+end
+
+function ns.BNetConv(tag, name)
+  local key = "w:bn:" .. lower(tag)
+  local c = ns.convs[key]
+  name = name or ns.BNetName(tag)
+  if c then
+    if name and name ~= c.who then
+      c.who, c.label, c.topic = name, name, "Battle.net chat with " .. name
+      for _, r in ipairs(c.history) do
+        if r.kind == "speech" and not r.mine then r.author = name end
+      end
+      if ns.OnConvListChanged then ns.OnConvListChanged() end
+      if ns.Retarget then ns.Retarget(key) end
+    end
+    return c
+  end
+  whisperSeq = whisperSeq + 1
+  local shown = name or ShortTag(tag)
+  c = NewConv(key, {
+    label = shown, tag = "@", group = "Whispers", order = 100 + whisperSeq, topic = "Battle.net chat with " .. shown,
+    ctype = "BN_WHISPER", isWhisper = true, who = name, battleNet = true, battleTag = tag,
+  })
+  return c
+end
+
+-- The friends list arrives a moment after login, and names can change.
+function ns.RefreshBNet()
+  for _, c in pairs(ns.convs) do
+    if c.battleTag then ns.BNetConv(c.battleTag) end
+  end
+end
+
+do
+  local friends = CreateFrame("Frame")
+  for _, name in ipairs({ "BN_CONNECTED", "BN_FRIEND_LIST_SIZE_CHANGED", "BN_FRIEND_INFO_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+    pcall(friends.RegisterEvent, friends, name)
+  end
+  friends:SetScript("OnEvent", function() ns.Safe(ns.RefreshBNet) end)
+end
+
 function ns.CloseConv(key)
   local c = ns.convs[key]
   if not c or not key:find("^w:") then return end
@@ -327,16 +433,40 @@ local ArgString, ArgNumber   -- defined below, used by ResolveName
 
 local function ParseSpeech(msg)
   local s, e, target, label = msg:find("|H(player:[^|]+)|h(.-)|h")
-  if not s then s, e, target, label = msg:find("|H(BNplayer:[^|]+)|h(.-)|h") end
+  if not s then s, e, target, label = msg:find("|H(BNplayer:.-)|h(.-)|h") end   -- holds a "|Ks5|k" code
   if not s then s, e, target, label = msg:find("|H(playerCommunity:[^|]+)|h(.-)|h") end
   if not s then return nil end
   local name = label:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%[", ""):gsub("%]$", "")
   if name == "" then return nil end
   local rest = msg:sub(e + 1)
   rest = rest:gsub("^|r", "")
+  -- some names are followed by a badge icon, ahead of " whispers:" or ":"
+  local icons
+  repeat
+    rest, icons = rest:gsub("^%s*|A.-|a", "")
+    if icons == 0 then rest, icons = rest:gsub("^%s*|T.-|t", "") end
+  until icons == 0
   local body = rest:match("^[^:|]-:%s*(.*)$")
   if body and (#rest - #body) > 70 then body = nil end
   return target, name, body
+end
+
+-- A message saved unsplit by an earlier version (names with a badge icon were) is
+-- split as it is loaded. The saved file itself is left as it is.
+function ns.Resplit(rec)
+  if rec.kind ~= "line" or not SPEECH[rec.etype] then return false end
+  local target, name, body = ParseSpeech(rec.text)
+  if not (target and body and target:find("^player")) then return false end
+  if not ns.IS_FOREVER then name = name:match("^([^-]+)") or name end
+  local mine = rec.etype == "WHISPER_INFORM" or name == ns.myName
+  if mine and not ns.myName then return false end
+  rec.kind, rec.body, rec.text = "speech", body, body
+  if mine then
+    rec.mine, rec.author, rec.class = true, ns.myName, ns.myClass
+  else
+    rec.author, rec.link = name, target
+  end
+  return true
 end
 
 -- Words in a name, split at spaces and at the surname separator (never at "-").
@@ -344,7 +474,7 @@ local function WordCount(s)
   local n = 0
   for _ in s:gmatch("[^ ]+") do n = n + 1 end
   if ns.SEP ~= " " and ns.SEP ~= "" then
-    local _, extra = s:gsub(ns.SEP:gsub("%W", "%%%0"), "")
+    local _, extra = s:gsub((ns.SEP:gsub("%W", "%%%0")), "")
     n = n + extra
   end
   return n
@@ -621,7 +751,11 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
   local target, label, body, sender, senderClass
   if plain and etype and SPEECH[etype] then
     target, label, body = ParseSpeech(msg)
-    if target then sender, senderClass = ResolveName(target, label, args, ArgString(args, 12), etype) end
+    if target and target:find("^BNplayer") then
+      sender = label                  -- a Battle.net name is shown as the game gives it
+    elseif target then
+      sender, senderClass = ResolveName(target, label, args, ArgString(args, 12), etype)
+    end
   end
 
   local conv
@@ -634,10 +768,18 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
     end
   elseif cat == "whisper" then
     local who = ns.LinkName(target) or sender or ArgString(args, 2)
-    if who then
+    local battleNet = etype == "BN_WHISPER" or etype == "BN_WHISPER_INFORM"
+    local tag, name
+    if battleNet then tag, name = BNetByID(ArgNumber(args, 13)) end
+    if battleNet and not tag then tag, name = ns.BNetTag(who), who end
+    if tag then
+      conv = ns.BNetConv(tag, name)
+    elseif who then
       conv = ns.WhisperConv(who)
-      -- Battle.net names only mean something this session, so this flag is never saved.
-      if etype == "BN_WHISPER" or etype == "BN_WHISPER_INFORM" then conv.battleNet = true end
+      if battleNet and not conv.battleNet then
+        conv.battleNet = true
+        if ns.Retarget then ns.Retarget(conv.key) end
+      end
     else
       conv = ns.EnsureConv("whisperx")
     end
@@ -701,6 +843,10 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
 
   -- After /reload, Blizzard's frames can still hold lines that are already saved.
   if backfill and ns.ArchiveIsDup and ns.ArchiveIsDup(conv, rec) then return end
+
+  if not backfill and (etype == "WHISPER" or etype == "BN_WHISPER") then
+    conv.heardAt, conv.notFound = GetTime(), nil       -- they are clearly online
+  end
 
   ns.AddRecord(conv, rec)
 
@@ -802,7 +948,8 @@ function ns.RefreshIdentity()
     ns.myName = (type(full) == "string" and not issecret(full)) and full or first
     if UnitLevel then ns.NoteLevel(ns.myName, UnitLevel("player")) end
   end
-  local _, class = UnitClass and UnitClass("player")
+  local class
+  if UnitClass then class = select(2, UnitClass("player")) end
   if type(class) == "string" and not issecret(class) then
     ns.myClass = class
     if ns.myName then classByName[ns.myName] = class end

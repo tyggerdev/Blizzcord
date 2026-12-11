@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.0
+- New: right-click a name in the members / recent speakers drawer for whisper, group invite, guild
+  invite, add friend, ignore, who, and copy name, plus promote and remove when you lead the group.
+- New: the same menu on whisper conversations in the channel list. Closing a conversation is now
+  "Close chat" in that menu.
+- New: "Invite to guild" in the game's menu when you right-click a name in the messages.
+- New: react to messages with thumbs up, thumbs down, heart, laugh, wow or sad. Only people using
+  Blizzcord see reactions, and nothing is posted in chat. Works in guild, officer, group, whispers and
+  custom channels, not in Say or the public channels. Can be turned off in the Chat settings.
+- New: a green or grey dot shows whether a whisper contact is online or offline, when the game says
+  (friends, Battle.net friends, guild and group members, or someone who just wrote to you).
+- Your own messages are now pink in every chat. Whispers you receive are white.
+- Fixed: replying in a Battle.net conversation could try to whisper a character and fail with
+  "player not online".
+- Fixed: messages from names with a small badge icon were not split into name and message, so they ran
+  together without spacing. Messages already saved that way are tidied as they load.
+- Fixed: your own whispers now show your class icon and colour.
+- Battle.net conversations are now remembered by BattleTag. Battle.net chats saved by earlier versions
+  are no longer shown in the window, because it can't be told reliably whose they were. They stay in
+  your saved history file.
+
 ## 0.7.0
 - New: also works on Retail.
 - New: class icons for Death Knight, Monk, Demon Hunter and Evoker.

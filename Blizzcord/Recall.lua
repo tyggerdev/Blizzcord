@@ -66,11 +66,21 @@ local function ChannelNumber(name)
   return nil
 end
 
+-- Can this entry still go where it went? If not it is skipped, so that a private
+-- message is never put back into a public channel.
+local function Reachable(e)
+  if e.c == "CHANNEL" then return ChannelNumber(e.to) ~= nil end
+  if e.c == "BN_WHISPER" then return e.tag ~= nil and ns.BNetName ~= nil and ns.BNetName(e.tag) ~= nil end
+  if e.c == "WHISPER" then return not (type(e.to) == "string" and e.to:find("|K", 1, true)) end
+  return true
+end
+
 -- What is in the box: its text, chat type and whisper partner or channel name.
 local function Current(eb)
   local e = { text = eb:GetText(), c = eb:GetAttribute("chatType") }
   if e.c == "WHISPER" or e.c == "BN_WHISPER" then
     e.to = eb:GetAttribute("tellTarget")
+    if e.c == "BN_WHISPER" and ns.BNetTag and not issecret(e.to) then e.tag = ns.BNetTag(e.to) end
   elseif e.c == "CHANNEL" then
     local _, name = GetChannelName(tonumber(eb:GetAttribute("channelTarget")) or 0)
     e.to = name
@@ -85,6 +95,7 @@ local function Show(eb, e, base)
   if head and type(head.c) == "string" then
     local to = head.to
     if head.c == "CHANNEL" then to = ChannelNumber(to) end
+    if head.c == "BN_WHISPER" and head.tag then to = ns.BNetName(head.tag) or to end
     if head.c ~= "CHANNEL" or to then
       eb:SetAttribute("chatType", head.c)
       if head.c == "CHANNEL" then
@@ -108,11 +119,15 @@ local function Remember(eb)
   local text = e.text
   if type(text) ~= "string" or issecret(text) or issecret(e.to) then return end
   if not text:find("%S") or Protected(text) then return end
-  if Command(text) then e.c, e.to = nil, nil end
+  if Command(text) then e.c, e.to, e.tag = nil, nil, nil end
+  if e.c == "BN_WHISPER" then
+    if not e.tag then return end      -- without a BattleTag it could later reach the wrong person
+    e.to = nil
+  end
   local sent = Sent()
   for i = #sent, 1, -1 do
     local o = sent[i]
-    if o.text == text and o.c == e.c and o.to == e.to then table.remove(sent, i) end
+    if o.text == text and o.c == e.c and o.to == e.to and o.tag == e.tag then table.remove(sent, i) end
   end
   sent[#sent + 1] = e
   while #sent > MAX do table.remove(sent, 1) end
@@ -143,7 +158,7 @@ local function Step(eb, key)
     if key ~= "UP" or Protected(text) then return end           -- putting it back later would block it
     view = {}
     for _, e in ipairs(Sent()) do
-      if e.c ~= "CHANNEL" or ChannelNumber(e.to) then view[#view + 1] = e end
+      if Reachable(e) then view[#view + 1] = e end
     end
     if #view == 0 then return end
     draft = Current(eb)

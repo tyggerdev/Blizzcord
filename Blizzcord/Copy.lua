@@ -35,7 +35,7 @@ local function Build()
 
   local title = ns.FS(f, 13, "text", "")
   title:SetPoint("TOPLEFT", 12, -9)
-  title:SetText("Copy chat")
+  C.title = title
   local hint = ns.FS(f, 11, "dim", "")
   hint:SetPoint("LEFT", title, "RIGHT", 10, 0)
   hint:SetText("Press Ctrl+C, or drag to select part of it first")
@@ -74,6 +74,19 @@ local function Build()
   ns.ApplyColors()
 end
 
+-- Show some text, selected and ready for Ctrl+C.
+function ns.ShowCopyText(heading, text)
+  Build()
+  C.title:SetText(heading)
+  C.text = text
+  C.box:SetText(C.text)
+  C.frame:Show()
+  C.box:SetFocus()
+  C.box:HighlightText()
+  C.scroll:SetVerticalScroll(0)
+  ns.Wake()
+end
+
 function ns.ToggleCopy()
   Build()
   local f = C.frame
@@ -81,16 +94,11 @@ function ns.ToggleCopy()
     f:Hide()
     return
   end
-  C.text = ns.ViewText()
-  C.box:SetText(C.text)
-  f:Show()
-  C.box:SetFocus()
-  C.box:HighlightText()
+  ns.ShowCopyText("Copy chat", ns.ViewText())
   -- start at the newest lines, once the box has measured itself
   C_Timer.After(0.05, function()
     if f:IsShown() then C.scroll:SetVerticalScroll(C.scroll:GetVerticalScrollRange()) end
   end)
-  ns.Wake()
 end
 
 function ns.CopyOpen()

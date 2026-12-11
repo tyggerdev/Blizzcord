@@ -285,6 +285,40 @@ local function WithRule(text, th)
   return text .. " " .. Strip(1, room, th.faint)
 end
 
+-- Remember which message the newest line belongs to, for the react button.
+local function TagLine(rec)
+  local hb = W.smf.historyBuffer
+  local entry = hb and hb.GetEntryAtIndex and hb:GetEntryAtIndex(1)
+  if entry then entry.bzRec = rec end
+end
+
+-- The reactions under a message; each one can be clicked to add or take back yours.
+local function ReactionLine(rec, th, edge)
+  local list = ns.ReactionsOf and ns.ReactionsOf(rec)
+  if not list then return end
+  local parts = {}
+  for i, r in ipairs(list) do
+    parts[i] = format("|cff%s|Hbzr:%d:%s|h%s %d|h|r", r.mine and th.gold or th.dim, rec.seq, r.id,
+      ns.ReactionIcon(r.id, cfg.fontSize + 2), r.count)
+  end
+  W.smf:AddMessage(edge .. INDENT .. table.concat(parts, "    "), 1, 1, 1)
+  TagLine(rec)
+end
+
+-- Your own messages are whisper pink in every chat; whispers you receive are the
+-- normal text colour. Returns nil to leave a line as it is.
+local SENT = { WHISPER_INFORM = true, BN_WHISPER_INFORM = true }
+local RECEIVED = { WHISPER = true, BN_WHISPER = true }
+local function MessageColor(rec, th)
+  if SENT[rec.etype] or (rec.kind == "speech" and rec.mine) then
+    local info = _G.ChatTypeInfo and _G.ChatTypeInfo.WHISPER
+    if info then return info.r, info.g, info.b end
+    return 1, 0.5, 1
+  end
+  if RECEIVED[rec.etype] then return H(th.text) end
+  return nil
+end
+
 -- Adds the line(s) for one record. `prev` is the previously rendered record
 -- (for grouping and day dividers). Returns rec.
 local function RenderRec(rec, prev)
@@ -323,7 +357,9 @@ local function RenderRec(rec, prev)
     end
   end
 
+  local wr, wg, wb = MessageColor(rec, th)
   if rec.kind == "speech" then
+    if wr then tr, tg, tb = wr, wg, wb end
     local body = rec.body
     if rec.mention then
       if ns.myNameLower then body = GoldName(body, ns.myNameLower, th.gold) end
@@ -341,6 +377,7 @@ local function RenderRec(rec, prev)
       local line = format("%s%s%s%s: %s", edge, bar, srcShort, HeaderString(rec, th, true), body)
       if sep == "name" and starts then line = WithRule(line, th) end
       smf:AddMessage(line, tr, tg, tb)
+      TagLine(rec)
     else
       if starts then
         -- one channel: icon time (level) First Last.
@@ -352,9 +389,12 @@ local function RenderRec(rec, prev)
         if second then smf:AddMessage(second, tr, tg, tb) end
       end
       smf:AddMessage(edge .. INDENT .. bar .. body, tr, tg, tb)
+      TagLine(rec)
     end
+    ReactionLine(rec, th, edge)
   else
-    smf:AddMessage(format("|cff%s%s|r %s%s", th.faint, TimeStr(rec.ts), srcShort, rec.text), rec.r, rec.g, rec.b)
+    smf:AddMessage(format("|cff%s%s|r %s%s", th.faint, TimeStr(rec.ts), srcShort, rec.text),
+      wr or rec.r, wg or rec.g, wb or rec.b)
   end
   return rec
 end
@@ -443,8 +483,38 @@ local TIPS = {
   azessence = true, mount = true, transmogappearance = true, conduit = true, keystone = true,
 }
 
+-- A message on screen, by the number in a reaction's link.
+local function ShownRecord(seq)
+  for key in pairs(W.selected) do
+    local c = ns.convs[key]
+    local h = c and c.history
+    for i = h and #h or 0, 1, -1 do
+      if h[i].seq == seq then return h[i] end
+    end
+  end
+end
+
+local function ReactionLink(link)
+  if type(link) ~= "string" then return nil end
+  local seq, id = link:match("^bzr:(%d+):(%a+)$")
+  if not seq then return nil end
+  return ShownRecord(tonumber(seq)), id
+end
+
 local function LinkEnter(owner, link, text)
   local t = type(link) == "string" and link:match("^(%a+):")
+  if t == "bzr" then
+    local rec, id = ReactionLink(link)
+    for _, r in ipairs(rec and ns.ReactionsOf(rec) or {}) do
+      if r.id == id then
+        GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+        GameTooltip:SetText(ns.ReactionName(id))
+        GameTooltip:AddLine(table.concat(r.names, ", "), 1, 1, 1, true)
+        GameTooltip:Show()
+      end
+    end
+    return
+  end
   if t == "trade" then
     GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
     GameTooltip:SetText(type(text) == "string" and text or "Profession")
@@ -458,8 +528,19 @@ local function LinkEnter(owner, link, text)
 end
 
 local function LinkClick(link, text, button)
+  if type(link) == "string" and link:find("^bzr:") then
+    local rec, id = ReactionLink(link)
+    if rec then
+      GameTooltip:Hide()
+      ns.Safe(ns.ToggleReaction, rec, id)
+    end
+    return
+  end
   local cf = _G.SELECTED_CHAT_FRAME or _G.DEFAULT_CHAT_FRAME
-  if _G.SetItemRef then pcall(_G.SetItemRef, link, text, button, cf) end
+  local function open()
+    if _G.SetItemRef then pcall(_G.SetItemRef, link, text, button, cf) end
+  end
+  if ns.ChatNameMenu then ns.ChatNameMenu(link, button, open) else open() end
 end
 
 -- ---------------------------------------------------------------------------
@@ -498,6 +579,8 @@ local ABOUT = {
   ["ch:guildrecruitment"] = { "Guilds looking for members, and players looking for a guild." },
 }
 
+local ONLINE, OFFLINE = { 0.26, 0.76, 0.45 }, { 0.5, 0.52, 0.56 }   -- whisper status dot
+
 local function ChannelTooltip(conv)
   GameTooltip:SetText(conv.label)
   local about = ABOUT[conv.key]
@@ -519,6 +602,16 @@ local function ChannelTooltip(conv)
     text = "Private messages with " .. (conv.who or conv.label) .. ". Only the two of you see them. Select it to reply."
   end
   if text then GameTooltip:AddLine(text, 1, 1, 1, true) end
+  if conv.isWhisper and ns.Presence then
+    local online = ns.Presence(conv)
+    if online then
+      GameTooltip:AddLine("Online", ONLINE[1], ONLINE[2], ONLINE[3])
+    elseif online == false then
+      GameTooltip:AddLine("Offline", OFFLINE[1], OFFLINE[2], OFFLINE[3])
+    else
+      GameTooltip:AddLine("The game only shows who is online among friends, guild and group.", 0.5, 0.5, 0.5, true)
+    end
+  end
 
   if command then
     GameTooltip:AddLine("Talk here from anywhere: " .. command, 0.5, 0.8, 1, true)
@@ -534,7 +627,7 @@ local function ChannelTooltip(conv)
     GameTooltip:AddLine("Not available right now. It stays selected and comes back when you join it again.", 1, 0.7, 0.3, true)
   end
   GameTooltip:AddLine(MultiKey()[1] .. "-click: add to / remove from the combined view", 0.5, 0.5, 0.5)
-  if conv.key:find("^w:") then GameTooltip:AddLine("Right-click to close", 0.5, 0.5, 0.5) end
+  if conv.key:find("^w:") then GameTooltip:AddLine("Right-click: invite, close and more", 0.5, 0.5, 0.5) end
 end
 local function GetRow(i)
   local row = W.rows[i]
@@ -601,11 +694,19 @@ local function GetRow(i)
   row.dot = row:CreateTexture(nil, "ARTWORK")
   row.dot:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
   row.dot:SetSize(7, 7)
+  row.presence = row:CreateTexture(nil, "OVERLAY")
+  row.presence:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
+  row.presence:SetSize(8, 8)
+  row.presence:Hide()
   row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   row:SetScript("OnClick", function(self, button)
     if not self.conv then return end
     if button == "RightButton" then
-      ns.CloseConv(self.conv.key)
+      local c = self.conv
+      if not c.key:find("^w:") then return end
+      local person = { conv = c.key, label = c.label, who = c.who, battleNet = c.battleNet, battleTag = c.battleTag }
+      -- without a menu system, right-click still closes the conversation
+      if not (ns.OpenNameMenu and ns.OpenNameMenu(W.rail, person)) then ns.CloseConv(c.key) end
     elseif MultiKey()[2]() then
       ns.ToggleSelected(self.conv.key)
     elseif ns.SelectedCount() == 1 and W.active == self.conv.key then
@@ -745,6 +846,25 @@ local function FillRow(row, conv)
       row.dot:Hide()
     end
   end
+
+  -- whisper rows: a green or grey dot after the name (bottom corner when the list is closed)
+  local online
+  if conv.isWhisper and ns.Presence then online = ns.Presence(conv) end
+  local reserve = online == nil and 26 or 39
+  row.label:SetPoint("RIGHT", -reserve, 0)
+  if online == nil then
+    row.presence:Hide()
+  else
+    local c = online and ONLINE or OFFLINE
+    row.presence:SetVertexColor(c[1], c[2], c[3])
+    row.presence:ClearAllPoints()
+    if W.railOpen then
+      row.presence:SetPoint("LEFT", row, "LEFT", 26 + min(row.label:GetStringWidth() or 0, W.railW - 23 - reserve), 0)
+    else
+      row.presence:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -3, 3)
+    end
+    row.presence:Show()
+  end
 end
 
 local function Position(c)
@@ -825,6 +945,7 @@ local function FitRail(items)
     if c then
       m:SetText(format("%s  %s", c.tag, c.label))
       local w = (m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth()
+      if c.isWhisper then w = w + 13 end          -- room for the online dot
       widest = max(widest, w)
     end
   end
@@ -1200,7 +1321,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Members panel
 -- ---------------------------------------------------------------------------
--- A name in the list; clicking it opens the input line as a whisper to them.
+-- A name in the list; clicking it opens the input line as a whisper to them,
+-- right-clicking it opens the name menu.
 local function MemberRow(i)
   local row = W.memberRows[i]
   if row then return row end
@@ -1215,14 +1337,25 @@ local function MemberRow(i)
   row.hover = row:CreateTexture(nil, "HIGHLIGHT")
   row.hover:SetAllPoints()
   row.hover:SetColorTexture(1, 1, 1, 0.08)
-  row:SetScript("OnClick", function(self)
-    if self.who then ns.Safe(ns.StartWhisper, self.who, self.battleNet) end
+  row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  row:SetScript("OnClick", function(self, button)
+    if not self.who then return end
+    if button == "RightButton" then
+      -- the drawer owns the menu: rows are reused as the list changes
+      ns.Safe(ns.OpenNameMenu, W.members, {
+        who = self.who, label = self.name, battleNet = self.battleNet,
+        battleTag = self.battleNet and ns.BNetTag(self.who) or nil,
+      })
+    else
+      ns.Safe(ns.StartWhisper, self.who, self.battleNet)
+    end
   end)
   row:SetScript("OnEnter", function(self)
     if not (self.who and cfg.channelTips) then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(self.who)
     GameTooltip:AddLine("Click to whisper", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("Right-click: invite and more", 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)
   row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1255,7 +1388,7 @@ function ns.RefreshMembers()
     if who == ns.myName then who = nil end        -- not yourself
     lines[#lines + 1] = {
       text = format("%s|cff%s%s|r", icon, ns.ClassHex(class) or th.text, name),
-      who = who, battleNet = battleNet,
+      who = who, name = name, battleNet = battleNet,
     }
   end
   local key = conv and conv.key
@@ -1292,14 +1425,15 @@ function ns.RefreshMembers()
       local r = h[i]
       if r.kind == "speech" and r.author and not seen[r.author] then
         seen[r.author] = true
-        add(r.author, r.class, ns.LinkName(r.link), r.etype == "BN_WHISPER")
+        local battleNet = r.etype == "BN_WHISPER"
+        add(r.author, r.class, (battleNet and conv.who) or ns.LinkName(r.link), battleNet)
       end
     end
   end
   W.membersTitle:SetText(title)
   for i = 1, #lines do
     local row, line = MemberRow(i), lines[i]
-    row.who, row.battleNet = line.who, line.battleNet
+    row.who, row.name, row.battleNet = line.who, line.name, line.battleNet
     row.hover:SetAlpha(line.who and 1 or 0)
     row.fs:SetText(line.text)
     row:Show()
@@ -1564,7 +1698,7 @@ local function TargetUsable(t)
     local id = GetChannelName and GetChannelName(tonumber(arg) or 0)
     return type(id) == "number" and id > 0
   end
-  if typ == "WHISPER" then return arg ~= "" end
+  if typ == "WHISPER" then return arg ~= "" and not arg:find("|K", 1, true) end
   return false      -- includes a remembered Battle.net target: it may be someone else by now
 end
 
@@ -1576,7 +1710,10 @@ local function DefaultTarget()
   if ns.SelectedCount() == 1 then
     local conv = ns.convs[W.active]
     local t
-    if conv and conv.battleNet and conv.who then return "BN_WHISPER:" .. conv.who end
+    -- Always Battle.net for a Battle.net chat: a reply must never fall through to Say.
+    if conv and conv.battleNet then
+      return "BN_WHISPER:" .. (ns.BNetName(conv.battleTag) or conv.who or conv.label)
+    end
     if conv then
       t = TARGET_OF[conv.key]
       if not t and conv.chIndex and not conv.unavailable then t = "CHANNEL:" .. conv.chIndex end
@@ -1626,6 +1763,12 @@ end
 -- The selection changed (or was reset): write the wanted target on the next tick.
 function ns.ApplySendTarget()
   W.sendDirty = true
+end
+
+-- Something about one conversation changed. Only re-aim the input line if it is selected:
+-- otherwise a message being typed to someone else must be left alone.
+function ns.Retarget(key)
+  if W.selected and W.selected[key] then W.sendDirty = true end
 end
 
 function ns.ResetSend()
@@ -1680,6 +1823,7 @@ local function SendTick()
   local ok, cur = pcall(ReadTarget, eb)
   if ok and cur and cur ~= W.sendApplied then
     W.sendApplied = cur
+    if cur:find("^BN_WHISPER") then return end      -- never remembered: the name code changes
     if cur == DefaultTarget() then ns.SendSet(SelectionSig(), nil) else ns.SendSet(SelectionSig(), cur) end
   end
 end
@@ -1766,6 +1910,131 @@ local function IdleCheck(dt)
   end
 end
 
+-- ---------------------------------------------------------------------------
+-- Reactions: a small button on the message under the mouse, and the picker it opens
+-- ---------------------------------------------------------------------------
+local function MessageUnderMouse()
+  local smf = W.smf
+  if not (smf:IsShown() and smf:IsMouseOver()) then return nil end
+  local lines = smf.visibleLines
+  if type(lines) ~= "table" then return nil end
+  local x, y = GetCursorPosition()
+  local scale = smf:GetEffectiveScale()
+  x, y = x / scale, y / scale
+  for i = 1, #lines do
+    local fs = lines[i]
+    if fs:IsShown() then
+      local l, b, w, h = fs:GetRect()
+      if l and not (issecret(l) or issecret(b) or issecret(w) or issecret(h))
+          and x >= l and x <= l + w and y >= b and y <= b + h then
+        local info = fs.messageInfo
+        if not info then
+          local hb = smf.historyBuffer
+          info = hb and hb.GetEntryAtIndex and hb:GetEntryAtIndex(i + (smf:GetScrollOffset() or 0))
+        end
+        return info and info.bzRec, fs
+      end
+    end
+  end
+  return nil
+end
+
+local function IconButton(parent, id, size)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(size + 4, size + 4)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  b.tex = b:CreateTexture(nil, "ARTWORK")
+  b.tex:SetPoint("CENTER")
+  b.tex:SetSize(size, size)
+  local file, l, r, t, bottom = ns.ReactionCoords(id)
+  b.tex:SetTexture(file)
+  b.tex:SetTexCoord(l, r, t, bottom)
+  return b
+end
+
+local function HideReactions()
+  if W.react then W.react:Hide() end
+  if W.picker then W.picker:Hide() end
+end
+
+local function OpenPicker()
+  local rec = W.react.rec
+  if not rec then return end
+  local p = W.picker
+  if not p then
+    p = CreateFrame("Frame", nil, W.win)
+    p:SetFrameLevel(W.smf:GetFrameLevel() + 20)
+    p:SetSize(#ns.REACTIONS * 24 + 4, 28)
+    p:EnableMouse(true)
+    p.bg = p:CreateTexture(nil, "BACKGROUND")
+    p.bg:SetAllPoints()
+    RegTex(p.bg, "panel")
+    MakeBorder(p)
+    for i, id in ipairs(ns.REACTIONS) do
+      local b = IconButton(p, id, 18)
+      b:SetPoint("LEFT", p, "LEFT", 3 + (i - 1) * 24, 0)
+      b:SetScript("OnEnter", function(self) self.bg:SetColorTexture(unpack(ns.Theme().hover)) end)
+      b:SetScript("OnLeave", function(self) self.bg:SetColorTexture(0, 0, 0, 0) end)
+      b:SetScript("OnClick", function()
+        local target = p.rec
+        HideReactions()
+        if target then ns.Safe(ns.ToggleReaction, target, id) end
+      end)
+    end
+    W.picker = p
+    ApplyColors()
+  end
+  p.rec, p.away = rec, 0
+  -- placed on the window, not on the line, so new chat doesn't carry it away
+  local top = (W.react:GetTop() or 0) - (W.smf:GetBottom() or 0)
+  p:ClearAllPoints()
+  p:SetPoint("BOTTOMRIGHT", W.smf, "BOTTOMRIGHT", 0, top + 2)
+  p:Show()
+end
+
+local function ReactTick(dt)
+  local p = W.picker
+  if p and p:IsShown() then
+    if p:IsMouseOver() or W.react:IsMouseOver() then
+      p.away = 0
+    else
+      p.away = p.away + dt
+      if p.away > 0.6 then HideReactions() end
+    end
+    return
+  end
+  if W.react and W.react:IsShown() and W.react:IsMouseOver() then return end
+  local rec, line
+  if cfg.reactions and not W.idle and ns.ReactRoute then rec, line = MessageUnderMouse() end
+  if not (rec and ns.ReactRoute(rec)) then
+    if W.react then W.react:Hide() end
+    return
+  end
+  local b = W.react
+  if not b then
+    b = IconButton(W.win, "add", 14)
+    b:SetFrameLevel(W.smf:GetFrameLevel() + 10)
+    b:SetScript("OnClick", OpenPicker)
+    W.react = b
+  end
+  local th = ns.Theme()
+  b.bg:SetColorTexture(H(th.win))
+  b.tex:SetVertexColor(H(th.text))
+  b.rec = rec
+  b:ClearAllPoints()
+  b:SetPoint("TOPRIGHT", line, "TOPRIGHT", 0, 2)
+  b:Show()
+end
+
+-- A reaction arrived or was clicked: redraw without losing your place.
+function ns.OnReaction(rec)
+  if not (W.smf and W.selected[rec.convKey]) then return end
+  local scroll = W.smf:GetScrollOffset()
+  ns.RenderAll()
+  W.smf:SetScrollOffset(scroll or 0)
+end
+
 local function Tick(self, dt)
   AnimateAlpha(dt)
   AnimateDrawer(dt)
@@ -1787,6 +2056,7 @@ local function Tick(self, dt)
   end
   IdleCheck(d)
   ns.Safe(SendTick)
+  ns.Safe(ReactTick, d)
 
   -- the chat area changed width (resize, channel list): redraw the lines to fit
   if (cfg.separator == "line" or cfg.separator == "name") and W.smf:IsShown()

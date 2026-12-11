@@ -52,12 +52,12 @@ local function Serialize(rec)
     speech and "s" or "l",
     (rec.mine and "m" or "") .. (rec.mention and "n" or ""),
     type(rec.class) == "string" and rec.class or "",
-    Clean(rec.author),
-    Clean(rec.link),
+    Clean(ns.StableText(rec.author)),
+    (type(rec.link) == "string" and rec.link:find("^BNplayer")) and "" or Clean(rec.link),
     ns.RGB2Hex(rec.r, rec.g, rec.b),
     type(rec.etype) == "string" and rec.etype or "",
     rec.level and tostring(rec.level) or "",
-    Clean(speech and rec.body or rec.text),
+    Clean(ns.StableText(speech and rec.body or rec.text)),
   }, SEP)
 end
 
@@ -71,6 +71,13 @@ local function Deserialize(s)
     pos = e + 1
   end
   t[10] = s:sub(pos)
+  -- Name codes saved by older versions belong to a past login and would now name someone else.
+  if s:find("|K", 1, true) or s:find("|HBNplayer", 1, true) then
+    for _, i in ipairs({ 5, 10 }) do
+      t[i] = t[i]:gsub("|HBNplayer.-|h(.-)|h", "%1"):gsub("|K%a+%d+|k", "Battle.net friend")
+    end
+    if t[6]:find("^BNplayer") then t[6] = "" end
+  end
   local ts = tonumber(t[1])
   if not ts then return nil end
   local r, g, b = ns.Hex2RGB(t[7] ~= "" and t[7] or "ffffff")
@@ -182,7 +189,11 @@ function ns.ArchiveAdd(conv, rec)
   end
   if type(c.log) ~= "table" then c.log = {} end
   c.label = conv.label
-  if conv.who then c.who = conv.who end
+  if conv.battleTag then
+    c.battleTag, c.label, c.who = conv.battleTag, conv.battleTag:match("^[^#]+") or conv.battleTag, nil
+  elseif conv.who then
+    c.who = conv.who
+  end
   if conv.chIndex then c.idx = conv.chIndex end
   c.closed = nil
   c.log[#c.log + 1] = Serialize(rec)
@@ -192,6 +203,7 @@ end
 function ns.ArchiveLoad(conv)
   local convs = Arch().convs
   local key = ns.ArchiveKey(conv)
+  if key:find("^w:|k") then return end     -- keyed by a name code: whoever that was, it may not be them
   local c = convs[key]
   local log = c and Tail(c, LOAD_MAX) or {}
   -- Channels used to be saved under their full name ("ch:trade - city"); pick those lines up
@@ -222,14 +234,26 @@ function ns.ArchiveLoad(conv)
   if c then c.closed = nil end
   local n = #log
   local h = conv.history
+  local resplit, class, level = {}, {}, {}
   for i = math.max(1, n - LOAD_MAX + 1), n do
     local rec = Deserialize(log[i])
     if rec then
       ns.seq = ns.seq + 1
       rec.seq = ns.seq
       rec.convKey = conv.key
+      if conv.battleTag and rec.kind == "speech" and not rec.mine then rec.author = conv.label end
+      if ns.Resplit(rec) then resplit[#resplit + 1] = rec end
+      if rec.kind == "speech" then
+        class[rec.author] = rec.class or class[rec.author]
+        level[rec.author] = rec.level or level[rec.author]
+      end
       h[#h + 1] = rec
     end
+  end
+  -- an unsplit line carried no class or level: take them from the same person's other messages
+  for _, rec in ipairs(resplit) do
+    rec.class = rec.class or class[rec.author]
+    rec.level = rec.level or level[rec.author]
   end
 end
 
@@ -243,8 +267,12 @@ end
 -- Whisper tabs from earlier sessions that were not closed.
 function ns.RestoreWhispers()
   for key, c in pairs(Arch().convs) do
-    if key:find("^w:") and not c.closed and type(c.who) == "string" and c.who ~= "" then
-      ns.WhisperConv(c.who)
+    if key:find("^w:") and not c.closed then
+      if type(c.battleTag) == "string" then
+        ns.BNetConv(c.battleTag)
+      elseif type(c.who) == "string" and c.who ~= "" and not c.who:find("|K", 1, true) then
+        ns.WhisperConv(c.who)
+      end
     end
   end
 end
@@ -254,12 +282,12 @@ end
 function ns.ArchiveIsDup(conv, rec)
   local h = conv.history
   local now = time()
-  local mine = rec.kind == "speech" and rec.body or rec.text
+  local mine = ns.StableText(rec.kind == "speech" and rec.body or rec.text)
   for i = #h, math.max(1, #h - 40), -1 do
     local o = h[i]
     if o.archived and now - (o.ts or 0) < 600 then
       local theirs = o.kind == "speech" and o.body or o.text
-      if theirs == mine and o.author == rec.author then return true end
+      if theirs == mine and (o.author == rec.author or conv.battleTag) then return true end
     end
   end
   return false
