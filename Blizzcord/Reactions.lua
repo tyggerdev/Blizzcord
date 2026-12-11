@@ -147,7 +147,7 @@ local function Change(rec, route, id, name, on)
 end
 
 local function Reactable(rec)
-  return cfg.reactions and rec and rec.kind == "speech" and not rec.secret
+  return cfg.reactions and rec and rec.kind == "speech" and not rec.secret and not rec.from
     and type(rec.body) == "string" and not issecret(rec.body)
     and type(rec.author) == "string" and ROUTE[rec.etype] ~= nil
 end

@@ -23,10 +23,15 @@ end
 
 local HEAD_H, COMP_H = 22, 26
 local RAIL_OPEN, RAIL_CLOSED = 142, 30
-local RAIL_MAX = 230     -- how far the list may widen to fit long names
+-- The open list is as wide as its names need, until you drag the line beside it.
+local RAIL_FIT, RAIL_MIN = 100, 90     -- narrowest when fitting names / when dragged
+local CHAT_MIN = 150                   -- what the messages always keep
 local MEMBERS_W = 150   -- wide enough for "First Last" names on WoW Forever
-local TAB_W = 13        -- the side tab that rolls the member drawer out
+local SEARCH_W, SEARCH_MIN = 280, 180   -- the search drawer, narrower if the screen's edge is close
+local TAB_W = 13        -- the side tabs that roll the drawers out
+local FIND_H = 30       -- the search tab, above the members tab
 local ROW_H, GROUP_H = 20, 16
+local SLIDE_TIME = 0.35          -- seconds each way: minimizing, and folding a category
 
 -- ---------------------------------------------------------------------------
 -- Fonts: the game's own, plus any registered with LibSharedMedia by other addons
@@ -141,6 +146,7 @@ local function ApplyColors()
     elseif role == "border" then r, g, b, a = unpack(th.border)
     elseif role == "inbg" then r, g, b, a = unpack(th.inbg)
     elseif role == "panel" then r, g, b = H(th.win); a = 0.97
+    elseif role == "solid" then r, g, b = H(th.win); a = 1
     elseif role == "faintbox" then r, g, b = H(th.faint); a = 1
     elseif role == "accentfill" then r, g, b = H(th.accent); a = 1
     elseif role == "activebg" then r, g, b, a = unpack(th.activebg)
@@ -227,6 +233,8 @@ local function StripEscapes(s)
   return s
 end
 
+ns.TimeStr, ns.StripEscapes, ns.H = TimeStr, StripEscapes, H
+
 -- Wrap occurrences of `name` in gold, but never inside a hyperlink or a colour code.
 local function GoldName(body, name, goldHex, wholeWord)
   local low = body:lower()
@@ -257,6 +265,8 @@ local function GoldName(body, name, goldHex, wholeWord)
   out[#out + 1] = body:sub(pos)
   return table.concat(out)
 end
+
+ns.GoldName = GoldName
 
 local MENTION_BAR = "|TInterface\\Buttons\\WHITE8X8:12:2:0:0:8:8:0:8:0:8:255:211:77|t "
 local INDENT = "   "
@@ -298,7 +308,7 @@ end
 -- ---------------------------------------------------------------------------
 local function SameGroup(prev, rec)
   if not prev or prev.secret or rec.secret then return false end
-  if prev.kind ~= rec.kind or prev.convKey ~= rec.convKey then return false end
+  if prev.kind ~= rec.kind or prev.convKey ~= rec.convKey or prev.from ~= rec.from then return false end
   if rec.kind ~= "speech" then return true end
   return prev.author == rec.author and (rec.ts - prev.ts) < 300
 end
@@ -469,14 +479,19 @@ local function RenderRec(rec, prev)
   end
 
   -- Merged view (several channels selected): say where each line came from.
+  -- A copy in a feed always says where it was said.
   local srcLabel, srcShort = "", ""
-  if W.merged then
+  local tag, label, color
+  if rec.from then
+    tag, label, color = ns.SourceInfo(rec.from)
+  elseif W.merged then
     local c = ns.convs[rec.convKey]
-    if c then
-      local chex = ns.RGB2Hex(c.color[1], c.color[2], c.color[3])
-      srcLabel = format("|cff%s%s|r", chex, c.label)
-      srcShort = format("|cff%s[%s]|r ", chex, c.tag)
-    end
+    if c then tag, label, color = c.tag, c.label, c.color end
+  end
+  if tag then
+    local chex = ns.RGB2Hex(color[1], color[2], color[3])
+    srcLabel = format("|cff%s%s|r", chex, label)
+    srcShort = format("|cff%s[%s]|r ", chex, tag)
   end
 
   local wr, wg, wb = MessageColor(rec, th)
@@ -533,7 +548,7 @@ local function ViewRecords(perConv)
     if a.ts ~= b.ts then return a.ts < b.ts end
     return a.seq < b.seq
   end)
-  return all
+  return ns.WithoutCopies(all)
 end
 
 -- The current view as plain text, for the copy window.
@@ -547,6 +562,7 @@ function ns.ViewText()
     else
       local c = many and ns.convs[rec.convKey]
       local where = c and ("[" .. c.label .. "] ") or ""
+      if rec.from then where = "[" .. select(2, ns.SourceInfo(rec.from)) .. "] " end
       if rec.kind == "speech" then
         line = TimeStr(rec.ts) .. " " .. where .. rec.author .. ": " .. rec.body
       else
@@ -564,26 +580,48 @@ function ns.RenderAll()
   if not smf then return end
   if ns.RenderTopDrawer then ns.RenderTopDrawer() end   -- same theme, font and name settings
   smf:Clear()
-  W.lastRec = nil
+  W.lastRec, W.newAt = nil, nil
   local th = ns.Theme()
   W.merged = ns.SelectedCount() > 1
+  local list
   if W.merged then
-    -- several channels: interleave their histories
-    local all = ViewRecords(250)
-    for i = max(1, #all - 249), #all do W.lastRec = RenderRec(all[i], W.lastRec) end
+    list = ViewRecords(250)             -- several channels: interleave their histories
   else
     local conv = ns.convs[W.active]
     if not conv then return end
-    local h = conv.history
-    for i = max(1, #h - 249), #h do
-      if conv.newFrom and i == conv.newFrom then
-        smf:AddMessage(format("|cff%s----  NEW  ----|r", th.red), 1, 1, 1)
-        W.lastRec = nil
-      end
-      W.lastRec = RenderRec(h[i], W.lastRec)
+    list = conv.history
+  end
+  local first = max(1, #list - 249)
+  local mark = W.newMark                -- the first message you haven't seen
+  for i = first, #list do
+    local rec = list[i]
+    if mark and (rec == mark or (i == first and mark.ts < rec.ts)) then
+      smf:AddMessage(format("|cff%s----  NEW  ----|r", th.red), 1, 1, 1)
+      W.lastRec, mark = nil, nil
+      W.newAt, W.newCount = smf:GetNumMessages(), #list - i + 1
     end
+    W.lastRec = RenderRec(rec, W.lastRec)
   end
   smf:ScrollToBottom()
+end
+
+-- Is the NEW line above what fits on screen? Once you have had it in view, that's that.
+local function NewAbove()
+  local smf = W.smf
+  if not W.newAt or W.newSeen == W.newMark then return false end
+  local after = smf:GetNumMessages() - W.newAt
+  local fits = floor(smf:GetHeight() / (cfg.fontSize + 3))
+  if after - (smf:GetScrollOffset() or 0) < fits then
+    if not (W.minimized or W.slide) then W.newSeen = W.newMark end
+    return false
+  end
+  return true
+end
+
+-- Scroll so the line sits just above the first new messages.
+local function ShowNewLine()
+  if not W.newAt then return end
+  W.smf:SetScrollOffset(max(0, W.smf:GetNumMessages() - W.newAt - 2))
 end
 
 function ns.RenderAppend(rec)
@@ -746,14 +784,31 @@ local function ChannelTooltip(conv)
   if conv.unavailable then
     GameTooltip:AddLine("Not available right now. It stays selected and comes back when you join it again.", 1, 0.7, 0.3, true)
   end
+  local muted = cfg.muted[conv.key]
+  if muted then
+    GameTooltip:AddLine(conv.isWhisper and "Muted: no glow, count or pop-up."
+      or "Muted: no glow or count, except for your name.", 0.6, 0.6, 0.6, true)
+  end
   GameTooltip:AddLine(MultiKey()[1] .. "-click: add to / remove from the combined view", 0.5, 0.5, 0.5)
-  if conv.key:find("^w:") then GameTooltip:AddLine("Right-click: invite, close and more", 0.5, 0.5, 0.5) end
+  local mute = muted and "unmute" or "mute"
+  if conv.key:find("^w:") then
+    GameTooltip:AddLine("Right-click: invite, " .. mute .. ", close and more", 0.5, 0.5, 0.5)
+  elseif ns.GROUP_CHATS[conv.key] then
+    GameTooltip:AddLine("Right-click: " .. mute .. " or close", 0.5, 0.5, 0.5)
+  else
+    GameTooltip:AddLine("Right-click: " .. mute, 0.5, 0.5, 0.5)
+  end
 end
 local function GetRow(i)
   local row = W.rows[i]
   if row then return row end
-  row = CreateFrame("Button", nil, W.rail)
+  -- each row sits in a slot that shrinks (and clips it) while its category folds
+  local slot = CreateFrame("Frame", nil, W.rail)
+  row = CreateFrame("Button", nil, slot)
   row:SetHeight(ROW_H)
+  row:SetPoint("BOTTOMLEFT")
+  row:SetPoint("BOTTOMRIGHT")
+  row.slot = slot
   row.bg = row:CreateTexture(nil, "BACKGROUND")
   row.bg:SetAllPoints()
   -- soft glow behind rows with messages waiting; it pulses for mentions and whispers
@@ -823,10 +878,11 @@ local function GetRow(i)
     if not self.conv then return end
     if button == "RightButton" then
       local c = self.conv
-      if not c.key:find("^w:") then return end
-      local person = { conv = c.key, label = c.label, who = c.who, battleNet = c.battleNet, battleTag = c.battleTag }
-      -- without a menu system, right-click still closes the conversation
-      if not (ns.OpenNameMenu and ns.OpenNameMenu(W.rail, person)) then ns.CloseConv(c.key) end
+      local person ={ conv = c.key, label = c.label, who = c.who, battleNet = c.battleNet, battleTag = c.battleTag }
+      -- without a menu system, right-click closes what can close and mutes the rest
+      if not (ns.OpenNameMenu and ns.OpenNameMenu(W.rail, person)) then
+        if ns.CanClose(c.key) then ns.CloseConv(c.key) else ns.SetMuted(c.key, not cfg.muted[c.key]) end
+      end
     elseif MultiKey()[2]() then
       ns.ToggleSelected(self.conv.key)
     elseif ns.SelectedCount() == 1 and W.active == self.conv.key then
@@ -858,12 +914,102 @@ local function GetRow(i)
   return row
 end
 
-local function GetGroupLabel(i)
-  local fs = W.groupLabels[i]
-  if fs then return fs end
-  fs = RailFS(W.rail, 9, "faint", "")
-  W.groupLabels[i] = fs
-  return fs
+-- A category heading: click it to fold its channels away or bring them back.
+local function GetHeader(i)
+  local b = W.groupLabels[i]
+  if b then return b end
+  b = CreateFrame("Button", nil, W.rail)
+  b:SetHeight(GROUP_H)
+  b.arrow = b:CreateTexture(nil, "ARTWORK")
+  b.arrow:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
+  b.arrow:SetSize(8, 8)
+  b.label = RailFS(b, 9, "faint", "")
+  b.label:SetPoint("TOPLEFT", 22, -3)
+  b.badgeBg = b:CreateTexture(nil, "ARTWORK")
+  b.badgeBg:SetSize(16, 13)
+  b.badgeBg:SetPoint("RIGHT", -5, 0)
+  b.badge = RailFS(b, 10, "text", "OUTLINE")
+  b.badge:SetPoint("CENTER", b.badgeBg, "CENTER", 0, 0)
+  b.badge:SetJustifyH("CENTER")
+  b.dot = b:CreateTexture(nil, "ARTWORK")
+  b.dot:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
+  b.dot:SetSize(7, 7)
+  b.dot:SetPoint("TOPRIGHT", -3, -2)
+  b:SetScript("OnClick", function(self)
+    if self.group then ns.SetCategoryCollapsed(self.group, not cfg.collapsed[self.group]) end
+  end)
+  b:SetScript("OnEnter", function(self)
+    if not self.group then return end
+    local r, g, bl = H(ns.Theme().text)
+    self.label:SetTextColor(r, g, bl)
+    self.arrow:SetVertexColor(r, g, bl)
+    if not cfg.channelTips then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(self.group)
+    GameTooltip:AddLine(cfg.collapsed[self.group] and "Click to expand" or "Click to collapse", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function(self)
+    GameTooltip:Hide()
+    local r, g, bl = H(ns.Theme().faint)
+    self.label:SetTextColor(r, g, bl)
+    self.arrow:SetVertexColor(r, g, bl)
+  end)
+  W.groupLabels[i] = b
+  return b
+end
+
+-- `it` = { header = category, shut = collapsed, mention, unread = waiting in the folded rows }
+local function FillHeader(b, it)
+  local th = ns.Theme()
+  b.group = it.header
+  local r, g, bl = H(th.faint)
+  b.arrow:SetVertexColor(r, g, bl)
+  b.arrow:SetRotation(it.shut and -math.pi / 2 or math.pi)      -- right when folded, else down
+  b.arrow:ClearAllPoints()
+  b.badgeBg:Hide()
+  b.badge:Hide()
+  b.dot:Hide()
+  if not W.railOpen then          -- narrow list: only folded categories show, as an arrow
+    b.label:Hide()
+    b.arrow:SetPoint("CENTER", b, "CENTER", 0, 0)
+    if it.mention > 0 or it.unread > 0 then
+      b.dot:SetVertexColor(H(it.mention > 0 and th.red or th.accent))
+      b.dot:Show()
+    end
+    return
+  end
+  b.arrow:SetPoint("CENTER", b, "TOPLEFT", 12, -8)
+  b.label:SetText(it.header:upper())
+  b.label:SetTextColor(r, g, bl)
+  b.label:Show()
+  if it.mention > 0 then
+    local rr, rg, rb = H(th.red)
+    b.badgeBg:SetColorTexture(rr, rg, rb, 1)
+    b.badgeBg:Show()
+    b.badge:SetText(it.mention > 99 and "99+" or it.mention)
+    b.badge:SetTextColor(1, 1, 1)
+    b.badge:Show()
+  elseif it.unread > 0 then
+    b.badge:SetText(it.unread > 99 and "99+" or it.unread)
+    b.badge:SetTextColor(H(th.text))
+    b.badge:Show()
+  end
+end
+
+-- The list shows whispers by first name (Forever's names are "First Last"); the full
+-- name stays in the chat, the title and the tooltip. Battle.net names are left alone.
+local function FirstName(conv)
+  local name = conv.label
+  if not cfg.firstNames or not conv.isWhisper or conv.battleNet or name:find("|", 1, true) then return nil end
+  local at = (ns.SEP ~= "" and name:find(ns.SEP, 1, true)) or name:find(" ", 1, true)
+  return at and at > 1 and name:sub(1, at - 1) or name
+end
+
+-- W.firsts counts them (see RefreshRail): two people sharing one keep their full names.
+local function RailName(conv)
+  local first = FirstName(conv)
+  return (first and W.firsts[first:lower()] == 1) and first or conv.label
 end
 
 local function FillRow(row, conv)
@@ -902,7 +1048,9 @@ local function FillRow(row, conv)
   end
   local labelColor = (active or conv.unread > 0) and th.text or th.dim
   if away then labelColor = th.faint end
-  row:SetAlpha(away and 0.6 or 1)
+  local muted = cfg.muted[conv.key] and not active and conv.mention == 0      -- sits back in the list
+  if muted then labelColor = th.faint end
+  row:SetAlpha(away and 0.6 or (muted and 0.55) or 1)
   local rr, rg, rb = H(th.red)
   local urgent = conv.mention > 0
   if urgent or conv.unread > 0 then
@@ -923,10 +1071,10 @@ local function FillRow(row, conv)
     row.tag:Hide()
     if active then
       -- selected: tag and name both in the channel colour (the same colour as its chat tag)
-      row.label:SetText(format("%s  %s", conv.tag, conv.label))
+      row.label:SetText(format("%s  %s", conv.tag, RailName(conv)))
       row.label:SetTextColor(cr, cg, cb)
     else
-      row.label:SetText(format("|cff%s%s|r  %s", chex, conv.tag, conv.label))
+      row.label:SetText(format("|cff%s%s|r  %s", chex, conv.tag, RailName(conv)))
       row.label:SetTextColor(H(labelColor))
     end
     row.dot:Hide()
@@ -1025,6 +1173,14 @@ function ns.MoveConv(key, delta)
   ns.RefreshRail()
 end
 
+-- Muted: it stays in the list but stops asking for attention.
+function ns.SetMuted(key, on)
+  ns.SetEntry("muted", key, on or nil)
+  local conv = ns.convs[key]
+  if conv and on then conv.unread, conv.mention = 0, 0 end
+  ns.RefreshRail()
+end
+
 -- Hide a channel from the list (its messages are still collected and saved).
 function ns.SetHidden(key, hide)
   if hide then
@@ -1034,7 +1190,7 @@ function ns.SetHidden(key, hide)
   end
   ns.SetEntry("hidden", key, hide or nil)
   local conv = ns.convs[key]
-  if conv then conv.unread, conv.mention = 0, 0 end
+  if conv then ns.MarkSeen(conv) end
   if hide and W.selected[key] then
     if ns.SelectedCount() > 1 then
       ns.ToggleSelected(key)
@@ -1050,27 +1206,28 @@ end
 
 local LayoutSMF      -- defined below; the pane's width moves the message frame
 
--- Widen the open channel list so the longest name fits (never narrower than usual,
--- never so wide that it crowds the chat). The count's space is always kept, so the
--- width doesn't change when unread numbers come and go.
-local function FitRail(items)
+local function RailRoom()          -- the widest the list may be just now
+  return max(RAIL_MIN, floor((W.win:GetWidth() or cfg.width) + 0.5) - CHAT_MIN)
+end
+
+-- Give the open list just the width its longest name needs (or the width you dragged
+-- it to, until the next /reload), never crowding out the chat. The count's space is
+-- always kept, so the width doesn't change when unread numbers come and go.
+local function FitRail(convs)      -- every listed channel, folded away or not
   if not W.railOpen then return end
   if not W.measure then
     W.measure = RailFS(W.rail, 12, "dim")
     W.measure:Hide()
   end
   local m, widest = W.measure, 0
-  for _, it in ipairs(items) do
-    local c = it.conv
-    if c then
-      m:SetText(format("%s  %s", c.tag, c.label))
-      local w = (m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth()
-      if c.isWhisper then w = w + 13 end          -- room for the online dot
-      widest = max(widest, w)
-    end
+  for _, c in ipairs(convs) do
+    m:SetText(format("%s  %s", c.tag, RailName(c)))
+    local w = (m.GetUnboundedStringWidth and m:GetUnboundedStringWidth()) or m:GetStringWidth()
+    if c.isWhisper then w = w + 13 end          -- room for the online dot
+    widest = max(widest, w)
   end
-  local cap = min(RAIL_MAX, floor((W.win:GetWidth() or cfg.width) * 0.45))
-  local width = max(RAIL_OPEN, min(cap, floor(widest + 0.5) + 51))   -- 22 left, 26 count, 3 spare
+  local want = W.railUser or max(RAIL_FIT, floor(widest + 0.5) + 51)   -- 22 left, 26 count, 3 spare
+  local width = min(want, RailRoom())
   if width ~= W.railW then
     W.railW = width
     W.rail:SetWidth(width)
@@ -1078,51 +1235,110 @@ local function FitRail(items)
   end
 end
 
+-- How far open a category's folding rows are just now: 0 (folded) to 1.
+local function OpenAmount(group, shut)
+  local fold = W.fold
+  if not (fold and fold.group == group) then return shut and 0 or 1 end
+  local p = min(1, fold.t / SLIDE_TIME)
+  p = p * p * (3 - 2 * p)                   -- ease in and out, like minimizing
+  return shut and 1 - p or p
+end
+
 function ns.RefreshRail()
   if not W.rail then return end
-  local items = {}
+  W.firsts = {}
+  for _, c in pairs(ns.convs) do
+    local first = not cfg.hidden[c.key] and FirstName(c)
+    if first then W.firsts[first:lower()] = (W.firsts[first:lower()] or 0) + 1 end
+  end
+  local items, listed, total = {}, {}, 4
+  local function add(item, height, size)
+    item.size, item.h = size, height * size
+    items[#items + 1] = item
+    total = total + item.h
+  end
   for _, g in ipairs(ns.GROUP_ORDER) do
     local list = ns.GroupList(g)
     if #list > 0 then
-      if W.railOpen then items[#items + 1] = { header = g } end
-      for _, c in ipairs(list) do items[#items + 1] = { conv = c } end
+      local shut = cfg.collapsed[g] == true
+      local open = OpenAmount(g, shut)
+      local header
+      if W.railOpen or open < 1 then
+        header = { header = g, shut = shut, mention = 0, unread = 0 }
+        add(header, GROUP_H, W.railOpen and 1 or 1 - open)     -- narrow list: the arrow comes and goes
+      end
+      for _, c in ipairs(list) do
+        listed[#listed + 1] = c
+        -- what you are reading stays in view even when its category is folded
+        local stays = W.selected[c.key]
+        if stays or open > 0 then add({ conv = c }, ROW_H, stays and 1 or open) end
+        if shut and not stays then
+          header.mention, header.unread = header.mention + c.mention, header.unread + c.unread
+        end
+      end
     end
   end
   W.railItems = #items
-  FitRail(items)
+  FitRail(listed)
   local avail = (W.win:GetHeight() or 200) - HEAD_H - COMP_H - 4
   W.railOffset = max(0, min(W.railOffset, max(0, #items - 1)))
+  if total <= avail and not W.fold then W.railOffset = 0 end   -- it all fits: nothing to scroll past
   local y, rowUsed, groupUsed = 4, 0, 0
   for idx = W.railOffset + 1, #items do
     local it = items[idx]
-    local h = it.header and GROUP_H or ROW_H
-    if y + h > avail then break end
-    if it.header then
-      groupUsed = groupUsed + 1
-      local fs = GetGroupLabel(groupUsed)
-      fs:ClearAllPoints()
-      fs:SetPoint("TOPLEFT", W.rail, "TOPLEFT", 8, -(y + 3))
-      fs:SetText(it.header:upper())
-      fs:Show()
-    else
-      rowUsed = rowUsed + 1
-      local row = GetRow(rowUsed)
-      row:ClearAllPoints()
-      row:SetPoint("TOPLEFT", W.rail, "TOPLEFT", 0, -y)
-      row:SetPoint("TOPRIGHT", W.rail, "TOPRIGHT", -1, -y)
-      FillRow(row, it.conv)
-      row:Show()
+    if y + it.h > avail then break end
+    if it.h >= 0.5 then
+      if it.header then
+        groupUsed = groupUsed + 1
+        local b = GetHeader(groupUsed)
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", W.rail, "TOPLEFT", 0, -y)
+        b:SetPoint("TOPRIGHT", W.rail, "TOPRIGHT", -1, -y)
+        b:SetAlpha(it.size)
+        FillHeader(b, it)
+        b:Show()
+      else
+        rowUsed = rowUsed + 1
+        local row = GetRow(rowUsed)
+        local slot = row.slot
+        slot:ClearAllPoints()
+        slot:SetPoint("TOPLEFT", W.rail, "TOPLEFT", 0, -y)
+        slot:SetPoint("TOPRIGHT", W.rail, "TOPRIGHT", -1, -y)
+        slot:SetHeight(it.h)
+        slot:SetClipsChildren(it.size < 1)
+        slot:SetAlpha(it.size)
+        FillRow(row, it.conv)
+        row:Show()
+      end
+      y = y + it.h
     end
-    y = y + h
   end
   for i = rowUsed + 1, #W.rows do
     W.rows[i].conv = nil
     W.rows[i]:Hide()
   end
-  for i = groupUsed + 1, #W.groupLabels do W.groupLabels[i]:Hide() end
-  -- keep colours of group labels current
-  local th = ns.Theme()
-  for i = 1, groupUsed do W.groupLabels[i]:SetTextColor(H(th.faint)) end
+  for i = groupUsed + 1, #W.groupLabels do
+    W.groupLabels[i].group = nil
+    W.groupLabels[i]:Hide()
+  end
+end
+
+function ns.SetCategoryCollapsed(group, shut)
+  local fold = W.fold
+  -- clicked again part way through: turn round from where it is
+  local t = (fold and fold.group == group) and max(0, SLIDE_TIME - fold.t) or 0
+  ns.SetEntry("collapsed", group, shut or nil)
+  W.fold = (W.win:IsVisible() and not W.minimized) and { group = group, t = t } or nil
+  GameTooltip:Hide()
+  ns.RefreshRail()
+end
+
+local function AnimateFold(dt)
+  local fold = W.fold
+  if not fold then return end
+  fold.t = fold.t + dt
+  if fold.t >= SLIDE_TIME then W.fold = nil end
+  ns.RefreshRail()
 end
 
 function ns.MarkRailDirty()
@@ -1155,9 +1371,29 @@ function LayoutSMF()
   smf:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -8, COMP_H + 4)
 end
 
+local function CursorX()
+  local x = GetCursorPosition()
+  return x / W.win:GetEffectiveScale()
+end
+
+-- Following the mouse while the line between the list and the chat is held.
+local function DragRail()
+  local drag = W.railDrag
+  if not W.railOpen or (IsMouseButtonDown and not IsMouseButtonDown("LeftButton")) then
+    W.railDrag = nil
+    return
+  end
+  local x = CursorX()
+  if not drag.moved and math.abs(x - drag.x) < 2 then return end     -- a click isn't a drag
+  drag.moved = true
+  W.railUser = floor(max(RAIL_MIN, min(RailRoom(), drag.w + x - drag.x)) + 0.5)
+  if W.railUser ~= W.railW then ns.RefreshRail() end
+end
+
 -- ---------------------------------------------------------------------------
--- Member drawer: rolls out from the side of the window; the chat keeps its size.
--- It goes to the right, or to the left when there is no room on the right.
+-- Side drawer: the members or the history search rolls out from the side of the
+-- window; the chat keeps its size. It goes to the right, or to the left when there
+-- is no room on the right. One at a time: the other rolls in first.
 -- ---------------------------------------------------------------------------
 local function DrawerSide()
   local right, screen = W.win:GetRight(), UIParent:GetRight()
@@ -1165,33 +1401,62 @@ local function DrawerSide()
   return "RIGHT"
 end
 
+local function DrawerWidth(which)
+  if which ~= "search" then return MEMBERS_W end
+  local left, right, screen = W.win:GetLeft(), W.win:GetRight(), UIParent:GetRight()
+  local room = SEARCH_W
+  if left and right and screen then
+    room = (DrawerSide() == "RIGHT" and screen - right or left) - TAB_W
+  end
+  return floor(max(SEARCH_MIN, min(SEARCH_W, room)))
+end
+
 local function PlaceDrawer()
-  local win, mem, tab = W.win, W.members, W.sideTab
+  local win, mem, find, tab, findTab = W.win, W.members, W.searchPane, W.sideTab, W.findTab
   local cur = W.drawerCur or 0
   local side = DrawerSide()
-  mem:ClearAllPoints()
-  tab:ClearAllPoints()
-  if side == "RIGHT" then
-    mem:SetPoint("TOPLEFT", win, "TOPRIGHT", 0, 0)
-    mem:SetPoint("BOTTOMLEFT", win, "BOTTOMRIGHT", 0, 0)
-    tab:SetPoint("TOPLEFT", win, "TOPRIGHT", cur, -(HEAD_H + 6))
-    tab.fs:SetText(W.membersShown and "<" or ">")
-  else
-    mem:SetPoint("TOPRIGHT", win, "TOPLEFT", 0, 0)
-    mem:SetPoint("BOTTOMRIGHT", win, "BOTTOMLEFT", 0, 0)
-    tab:SetPoint("TOPRIGHT", win, "TOPLEFT", -cur, -(HEAD_H + 6))
-    tab.fs:SetText(W.membersShown and ">" or "<")
+  local out = side == "RIGHT"
+  local edge, corner = out and "TOPRIGHT" or "TOPLEFT", out and "TOPLEFT" or "TOPRIGHT"
+  local foot = out and "BOTTOMLEFT" or "BOTTOMRIGHT"
+  for _, pane in ipairs({ mem, find }) do
+    pane:ClearAllPoints()
+    pane:SetPoint(corner, win, edge, 0, 0)
+    pane:SetPoint(foot, win, out and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, 0)
+    pane:SetWidth(max(1, cur))
+    -- shrinks with the window
+    pane:SetShown(cur > 0 and (pane == find) == (W.drawerWhich == "search") and (not W.minimized or W.slide ~= nil))
   end
-  mem:SetWidth(max(1, cur))
-  mem:SetShown(cur > 0 and (not W.minimized or W.slide ~= nil))     -- shrinks with the window
+  W.searchBody:SetWidth(DrawerWidth("search"))
+
+  local x = out and cur or -cur
+  findTab:ClearAllPoints()
+  findTab:SetPoint(corner, win, edge, x, -(HEAD_H + 6))
+  tab:ClearAllPoints()
+  tab:SetPoint(corner, win, edge, x, -(HEAD_H + 6 + FIND_H + 4))
+  tab.fs:SetText((W.membersShown == out) and "<" or ">")
+  local th = ns.Theme()
+  W.findTex:SetVertexColor(H(W.searchShown and th.text or th.dim))
   tab:SetShown(not W.minimized and not W.slide)
+  findTab:SetShown(not W.minimized and not W.slide)
+  -- on the search drawer's edge the tabs have to be as far forward as it is
+  local strata = W.drawerWhich == "search" and "HIGH" or "MEDIUM"
+  tab:SetFrameStrata(strata)
+  findTab:SetFrameStrata(strata)
 end
 
 local function AnimateDrawer(dt)
-  local target = W.membersShown and MEMBERS_W or 0
+  local want = (W.searchShown and "search") or (W.membersShown and "members") or nil
   local cur = W.drawerCur or 0
-  if cur == target then return end
-  local step = dt * MEMBERS_W * 6
+  if cur == 0 and W.drawerWhich ~= want then W.drawerWhich = want end
+  local target = (want and W.drawerWhich == want) and DrawerWidth(want) or 0
+  if cur == target then
+    if W.searchFocus and W.drawerWhich == "search" and W.searchPane:IsShown() then
+      W.searchFocus = nil
+      ns.SearchFocus()
+    end
+    return
+  end
+  local step = dt * DrawerWidth(W.drawerWhich) * 6
   if cur < target then cur = min(target, cur + step) else cur = max(target, cur - step) end
   W.drawerCur = cur
   PlaceDrawer()
@@ -1200,13 +1465,14 @@ end
 -- Room taken beside the window on the given side (used to place the settings panel).
 function ns.SideInset(side)
   if W.minimized or DrawerSide() ~= side then return 0 end
-  return TAB_W + (W.membersShown and MEMBERS_W or 0)
+  local which = (W.searchShown and "search") or (W.membersShown and "members")
+  return TAB_W + (which and DrawerWidth(which) or 0)
 end
-
 local function ApplyRail()
   W.railW = W.railOpen and RAIL_OPEN or RAIL_CLOSED
   W.rail:SetWidth(W.railW)
   W.btnRail.fs:SetText(W.railOpen and "<" or ">")
+  W.split:SetShown(W.railOpen and not cfg.locked)
   LayoutSMF()
   ns.RefreshRail()
 end
@@ -1225,16 +1491,49 @@ function ns.ToggleRail()
   ns.SetRailOpen(not W.railOpen, true)
 end
 
+local function CloseSearch()
+  W.searchShown, W.searchFocus = false, nil
+  ns.SearchBlur()
+end
+
 function ns.SetMembersShown(on, user)
   W.membersShown = on and true or false
+  if W.membersShown and W.searchShown then CloseSearch() end
   if user then ns.Set("members", W.membersShown) end
   PlaceDrawer()
   if W.membersShown then ns.RefreshMembers() end
   if ns.PlaceSettings then ns.PlaceSettings() end
 end
 
+-- Opening search rolls the members in first (your saved choice for them is kept).
+function ns.SetSearchShown(on)
+  if on then
+    W.searchShown, W.membersShown = true, false
+    ns.SearchRefresh()
+  else
+    CloseSearch()
+  end
+  PlaceDrawer()
+  if ns.PlaceSettings then ns.PlaceSettings() end
+end
+
+-- The magnifier tab and /blizzcord search. With words, look them up.
+function ns.ToggleSearch(words)
+  words = words and words:match("^%s*(.-)%s*$") or ""
+  if W.searchShown and words == "" and not W.minimized then return ns.SetSearchShown(false) end
+  if W.minimized then ns.SetMinimized(false, true) end
+  ns.SetSearchShown(true)
+  if words ~= "" then
+    ns.SearchFor(words)
+  else
+    W.searchFocus = true                -- once the drawer is out
+  end
+  ns.Wake()
+end
+
 function ns.ApplyLock()
   if W.grip then W.grip:SetShown(not cfg.locked and not W.minimized and not W.slide) end
+  if W.split then W.split:SetShown(not cfg.locked and W.railOpen) end
   if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
 end
 
@@ -1242,7 +1541,6 @@ end
 -- Minimizing. The window is held by its bottom edge: the input line stays where it is
 -- and the title bar slides down to rest on top of it, the top drawer riding along.
 -- ---------------------------------------------------------------------------
-local SLIDE_TIME = 0.35          -- seconds, each way
 
 local function RestHeight()
   return W.minimized and HEAD_H + COMP_H or cfg.height
@@ -1292,6 +1590,11 @@ function ns.SetMinimized(on, user, slide)
   if user and not (W.inst and W.inst.minimized ~= nil) then ns.Set("minimized", on) end
   W.btnMin.fs:SetText(on and "+" or "_")
   W.jump:Hide()
+  W.newBtn:Hide()
+  if on then
+    W.awayMarked = nil
+    if W.newMark then W.newMark = nil; ns.RenderAll() end     -- you've seen that one
+  end
   local from, to = W.win:GetHeight(), RestHeight()
   -- logging in or resetting the window just sets the size
   if not ((user or slide) and from ~= to and W.win:IsVisible()) then return EndSlide() end
@@ -1347,20 +1650,11 @@ function ns.SetActive(key, auto)
   local conv = ns.convs[key]
   if not conv or not W.win then return end
   if not auto then W.userPicked = true end
-  for k in pairs(W.selected) do
-    local c = ns.convs[k]
-    if c then c.newFrom = nil end
-  end
   wipe(W.selected)
   W.selected[key] = true
   W.active = key
-  if conv.unread > 0 then
-    conv.newFrom = max(1, #conv.history - conv.unread + 1)
-  else
-    conv.newFrom = nil
-  end
-  conv.unread = 0
-  conv.mention = 0
+  W.newMark, W.newSeen = conv.since, nil
+  ns.MarkSeen(conv)
   ns.UpdateHeader()
   ns.RenderAll()
   ns.MarkRailDirty()
@@ -1422,9 +1716,9 @@ function ns.RestoreSelection(final, interim)
   wipe(W.selected)
   for _, k in ipairs(keys) do
     W.selected[k] = true
-    local c = ns.convs[k]
-    c.unread, c.mention, c.newFrom = 0, 0, nil
+    ns.MarkSeen(ns.convs[k])
   end
+  W.newMark = nil
   W.active = ns.convs[sel.active] and sel.active or keys[1]
   if complete then
     W.userPicked = true
@@ -1447,15 +1741,12 @@ function ns.ToggleSelected(key)
     if ns.SelectedCount() <= 1 then return end
     W.selected[key] = nil
     if W.active == key then W.active = next(W.selected) end
+    W.newMark = nil
   else
     W.selected[key] = true
     W.active = key
-    conv.unread = 0
-    conv.mention = 0
-  end
-  for k in pairs(W.selected) do
-    local c = ns.convs[k]
-    if c then c.newFrom = nil end
+    W.newMark, W.newSeen = conv.since, nil
+    ns.MarkSeen(conv)
   end
   ns.UpdateHeader()
   ns.RenderAll()
@@ -1476,6 +1767,7 @@ end
 ns.OnConvClosed = function(key)
   if W.selected[key] then
     W.selected[key] = nil
+    W.newMark = nil
     if W.active == key then W.active = next(W.selected) end
     if not W.active then
       ns.SetActive(ns.convs["system"] and "system" or next(ns.convs), true)
@@ -1484,6 +1776,7 @@ ns.OnConvClosed = function(key)
       ns.RenderAll()
       ns.ApplySendTarget()
     end
+    ns.SaveSelection()          -- don't wait for the closed one at the next login
   end
 end
 
@@ -1725,16 +2018,39 @@ ns.OnRecord = function(conv, rec)
   local isWhisper = conv.key:find("^w:") ~= nil or conv.key == "whisperx"
   if cfg.hidden[conv.key] then return end     -- hidden channels: no counts, pop-ups or wake-ups
   local inDrawer = ns.TopDrawerShows and ns.TopDrawerShows(conv)
+  -- a copy in a feed counts as seen if you can see it where it was said
+  local seen = false
+  if rec.from then
+    local origin = ns.convs[rec.from]
+    seen = origin ~= nil and ((W.selected[rec.from] and not W.idle and not W.minimized)
+      or (ns.TopDrawerShows and ns.TopDrawerShows(origin))) and true or false
+  end
+  local muted = cfg.muted[conv.key]
   if active then
-    ns.RenderAppend(rec)
-  elseif not rec.old and not inDrawer then
-    conv.unread = conv.unread + 1
-    if rec.mention or (isWhisper and not rec.mine) then conv.mention = conv.mention + 1 end
+    if not ns.IsRepeat(rec, function(key) return W.selected[key] end) then
+      -- the first line to arrive while minimized is where you left off
+      if W.minimized and not W.awayMarked and not (rec.mine or rec.old or inDrawer) then
+        W.awayMarked, W.newMark = true, rec
+        ns.RenderAll()
+      else
+        ns.RenderAppend(rec)
+      end
+    end
+  elseif not rec.old and not inDrawer and not seen then
+    if not rec.mine then conv.since = conv.since or rec end
+    local forMe = (rec.mention and (not rec.from or conv.key == "mentions")) or (isWhisper and not rec.mine)
+    -- muted: only your name, in a channel, still counts
+    if muted then forMe = rec.byName and not rec.from and not isWhisper end
+    if forMe or not muted then
+      conv.unread = conv.unread + 1
+      if forMe then conv.mention = conv.mention + 1 end
+    end
   end
   W.railDirty = true
 
-  if rec.old or rec.mine then return end
-  if cfg.wakeOnMessage and not conv.feed then ns.Wake() end
+  if rec.old or rec.mine or rec.from then return end      -- a copy: the original did the alerting
+  if muted and isWhisper then return end
+  if cfg.wakeOnMessage and not conv.feed and (not muted or rec.byName) then ns.Wake() end
 
   -- the drawer's text stays on screen while the window is faded, so it counts either way
   local visible = (active and not W.idle and not W.minimized) or inDrawer
@@ -1836,6 +2152,25 @@ local function ActiveEditBox()
   local cf = _G.SELECTED_CHAT_FRAME or _G.DEFAULT_CHAT_FRAME
   if not cf then return nil end
   return cf.editBox or _G[cf:GetName() .. "EditBox"]
+end
+
+-- Is one of Blizzard's input boxes being typed in, or sitting on our input line waiting?
+-- A waiting one (the IM chat style) is kept above the window, so clicking it is handled
+-- by the game itself: the game drops it behind us each time you finish typing.
+local function InputState()
+  local typing, waiting = false, false
+  for i = 1, WindowCount() do
+    local eb = _G["ChatFrame" .. i .. "EditBox"]
+    if eb and eb:IsShown() then
+      if eb:HasFocus() then
+        typing = true
+      else
+        waiting = true
+        if eb.GetFrameStrata and eb:GetFrameStrata() ~= "HIGH" then eb:SetFrameStrata("HIGH") end
+      end
+    end
+  end
+  return typing, waiting
 end
 
 local function SetEditBoxAlpha(a)
@@ -1955,6 +2290,29 @@ function ns.ResetSend()
   W.sendDirty = true
 end
 
+local function Activate(eb)
+  if eb:HasFocus() then return end
+  local util = _G.ChatFrameUtil
+  if util and util.ActivateChat then
+    util.ActivateChat(eb)
+  elseif _G.ChatEdit_ActivateChat then
+    ChatEdit_ActivateChat(eb)
+  else
+    eb:Show()
+    eb:SetFocus()
+  end
+end
+
+-- A click on the input line while the game has its box put away (the classic chat style).
+function ns.OpenInput()
+  if ChatLocked() then
+    ns.Print("the game limits addon chat here. Press Enter to type.")
+    return
+  end
+  local eb = ActiveEditBox()
+  if eb then Activate(eb) end
+end
+
 -- Open the input line addressed to someone. Anything already typed stays.
 function ns.StartWhisper(who, battleNet)
   if ChatLocked() then
@@ -1963,17 +2321,7 @@ function ns.StartWhisper(who, battleNet)
   end
   local eb = ActiveEditBox()
   if not eb then return end
-  if not eb:HasFocus() then
-    local util = _G.ChatFrameUtil
-    if util and util.ActivateChat then
-      util.ActivateChat(eb)
-    elseif _G.ChatEdit_ActivateChat then
-      ChatEdit_ActivateChat(eb)
-    else
-      eb:Show()
-      eb:SetFocus()
-    end
-  end
+  Activate(eb)
   eb:SetAttribute("chatType", battleNet and "BN_WHISPER" or "WHISPER")
   eb:SetAttribute("tellTarget", who)
   if eb.UpdateHeader then
@@ -2072,8 +2420,10 @@ local function IdleCheck(dt)
   local active = W.win:IsMouseOver()
   if not active and ns.SettingsOpen and ns.SettingsOpen() then active = true end
   if not active and ns.CopyOpen and ns.CopyOpen() then active = true end
+  if not active and W.searchShown then active = true end      -- reading results: stay bright
   if not active and W.chrome:IsShown() then
     active = (W.members:IsShown() and W.members:IsMouseOver()) or (W.sideTab:IsShown() and W.sideTab:IsMouseOver())
+      or (W.searchPane:IsShown() and W.searchPane:IsMouseOver()) or (W.findTab:IsShown() and W.findTab:IsMouseOver())
       or (ns.TopDrawerMouseOver and ns.TopDrawerMouseOver())
   end
   if not active then
@@ -2216,6 +2566,8 @@ local function Tick(self, dt)
   AnimateAlpha(dt)
   local step = min(dt, 0.1)          -- a stutter (just after zoning) mustn't skip a slide
   AnimateSlide(step)
+  AnimateFold(step)
+  if W.railDrag then DragRail() end
   AnimateDrawer(dt)
   if ns.TopDrawerTick then ns.Safe(ns.TopDrawerTick, step) end
   if #W.toasts > 0 then ToastTick() end
@@ -2242,9 +2594,13 @@ local function Tick(self, dt)
   if W.smf:IsShown() then
     local scrolled = (W.smf:GetScrollOffset() or 0) > 0
     W.jump:SetShown(scrolled and not W.idle and not W.slide)
+    local above = NewAbove() and not W.idle and not W.slide
+    if above then W.newFs:SetText(format("^  %d new  ^", W.newCount)) end
+    W.newBtn:SetShown(above)
   end
-  local eb = ActiveEditBox()
-  W.placeholder:SetShown(not (eb and eb:IsShown()) and not W.idle)
+  local typing, waiting = InputState()
+  W.typeHere:SetShown(not typing and not waiting and not W.idle)
+  W.placeholder:SetShown(not typing and not W.idle)
 
   if W.slow >= 1 then
     W.slow = 0
@@ -2262,8 +2618,11 @@ function ns.ApplyTheme()
   local th = ns.Theme()
   W.jumpBg:SetColorTexture(H(th.accent))
   W.jumpBg:SetAlpha(0.85)
+  W.newBg:SetColorTexture(H(th.red))
   W.gearTex:SetVertexColor(H(th.dim))
   W.copyTex:SetVertexColor(H(th.dim))
+  PlaceDrawer()
+  ns.SearchRefresh()
   if ns.RefreshSettings then ns.RefreshSettings() end
   for _, t in ipairs(W.toasts) do ToastColors(t) end
   W.placeholder:SetTextColor(H(th.faint))
@@ -2422,6 +2781,34 @@ function ns.BuildWindow()
     ns.RefreshRail()
   end)
 
+  -- drag the line between the list and the chat; double-click to fit the names again
+  local split = CreateFrame("Button", nil, rail)
+  W.split = split
+  split:SetWidth(6)
+  split:SetPoint("TOP", rail, "TOPRIGHT", -1, 0)
+  split:SetPoint("BOTTOM", rail, "BOTTOMRIGHT", -1, 0)
+  split:SetFrameLevel(win:GetFrameLevel() + 9)
+  local grab = split:CreateTexture(nil, "HIGHLIGHT")
+  grab:SetPoint("TOP")
+  grab:SetPoint("BOTTOM")
+  grab:SetWidth(2)
+  grab:SetColorTexture(1, 1, 1, 0.35)
+  split:SetScript("OnMouseDown", function(_, button)
+    if button == "LeftButton" and not cfg.locked then W.railDrag = { x = CursorX(), w = W.railW } end
+  end)
+  split:SetScript("OnMouseUp", function() W.railDrag = nil end)
+  split:SetScript("OnDoubleClick", function()
+    W.railDrag, W.railUser = nil, nil
+    ns.RefreshRail()
+  end)
+  split:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Drag to resize")
+    GameTooltip:AddLine("Double-click to fit the names", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  split:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
   -- composer slot ----------------------------------------------------------
   local comp = CreateFrame("Frame", nil, chrome)
   W.comp = comp
@@ -2442,7 +2829,12 @@ function ns.BuildWindow()
   RegTex(inbg, "inbg")
   W.placeholder = FS(comp, 12, "faint", "")
   W.placeholder:SetPoint("LEFT", 14, 0)
-  W.placeholder:SetText("Press Enter to chat")
+  W.placeholder:SetText("Click or press Enter to chat")
+  local typeHere = CreateFrame("Button", nil, comp)
+  W.typeHere = typeHere
+  typeHere:SetPoint("TOPLEFT", 6, -3)
+  typeHere:SetPoint("BOTTOMRIGHT", -6, 3)
+  typeHere:SetScript("OnClick", function() ns.Safe(ns.OpenInput) end)
 
   -- members ----------------------------------------------------------------
   local mem = CreateFrame("Frame", nil, chrome)
@@ -2478,6 +2870,47 @@ function ns.BuildWindow()
     GameTooltip:Show()
   end)
   tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  -- search -----------------------------------------------------------------
+  local pane = CreateFrame("Frame", nil, chrome)
+  W.searchPane = pane
+  pane:SetClipsChildren(true)
+  pane:EnableMouse(true)
+  -- always solid and on top: nothing behind or around it may wash the results out,
+  -- whatever the window's transparency
+  pane:SetFrameStrata("HIGH")
+  if pane.SetIgnoreParentAlpha then pane:SetIgnoreParentAlpha(true) end
+  local pbg = pane:CreateTexture(nil, "BACKGROUND")
+  pbg:SetAllPoints()
+  RegTex(pbg, "solid")
+  ns.AddWash(pane, 2, 0.85)
+  MakeBorder(pane)
+  local body = CreateFrame("Frame", "BlizzcordSearch", pane)
+  W.searchBody = body
+  body:SetPoint("TOPLEFT")
+  body:SetPoint("BOTTOMLEFT")
+  body:SetWidth(SEARCH_W)
+  ns.BuildSearchPane(body)
+  pane:Hide()
+
+  local findTab = CreateFrame("Button", nil, chrome)
+  W.findTab = findTab
+  findTab:SetSize(TAB_W, FIND_H)
+  local fbg = findTab:CreateTexture(nil, "BACKGROUND")
+  fbg:SetAllPoints()
+  RegTex(fbg, "panel")
+  MakeBorder(findTab)
+  W.findTex = findTab:CreateTexture(nil, "ARTWORK")
+  W.findTex:SetSize(10, 10)
+  W.findTex:SetPoint("CENTER")
+  W.findTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\search.tga")
+  findTab:SetScript("OnClick", function() ns.ToggleSearch() end)
+  findTab:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Search history")
+    GameTooltip:Show()
+  end)
+  findTab:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   -- resize grip ------------------------------------------------------------
   local grip = CreateFrame("Button", nil, chrome)
@@ -2545,6 +2978,21 @@ function ns.BuildWindow()
   jump:SetScript("OnClick", function() smf:ScrollToBottom() end)
   jump:Hide()
 
+  -- "up to where you left off" ----------------------------------------------
+  local newer = CreateFrame("Button", nil, win)
+  W.newBtn = newer
+  newer:SetFrameLevel(smf:GetFrameLevel() + 5)
+  newer:SetSize(110, 18)
+  newer:SetPoint("TOP", smf, "TOP", 0, -2)
+  W.newBg = newer:CreateTexture(nil, "BACKGROUND")
+  W.newBg:SetAllPoints()
+  W.newFs = FS(newer, 11, "text", "")
+  W.newFs:SetPoint("CENTER")
+  W.newFs:SetJustifyH("CENTER")
+  W.newFs:SetTextColor(1, 1, 1)
+  newer:SetScript("OnClick", ShowNewLine)
+  newer:Hide()
+
   win:SetScript("OnUpdate", Tick)
 
   -- initial state ----------------------------------------------------------
@@ -2554,9 +3002,11 @@ function ns.BuildWindow()
   ApplyColors()
   ApplyRail()
   W.drawerCur = W.membersShown and MEMBERS_W or 0
+  W.drawerWhich = W.membersShown and "members" or nil
   LayoutSMF()
   W.jumpBg:SetColorTexture(H(ns.Theme().accent))
   W.jumpBg:SetAlpha(0.85)
+  W.newBg:SetColorTexture(H(ns.Theme().red))
   W.placeholder:SetTextColor(H(ns.Theme().faint))
   W.gearTex:SetVertexColor(H(ns.Theme().dim))
   W.copyTex:SetVertexColor(H(ns.Theme().dim))

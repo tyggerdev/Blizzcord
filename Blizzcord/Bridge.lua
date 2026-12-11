@@ -30,6 +30,9 @@ local whisperSeq = 0
 -- ---------------------------------------------------------------------------
 ns.GROUP_ORDER = { "Channels", "Social", "Whispers", "Feeds" }
 
+-- Group chats can be closed, like whispers.
+ns.GROUP_CHATS = { party = true, raid = true, instance = true }
+
 local TEMPLATES = {
   say     = { label = "Say",            tag = "S", group = "Channels", order = 10, topic = "Nearby players",           ctype = "SAY" },
   guild   = { label = "Guild",          tag = "G", group = "Social",   order = 10, topic = "Guild chat",               ctype = "GUILD" },
@@ -41,6 +44,10 @@ local TEMPLATES = {
   whisperx = { label = "Whispers",      tag = "@", group = "Whispers", order = 1,  topic = "Whispers",                 ctype = "WHISPER" },
   loot    = { label = "Loot & rewards", tag = "$", group = "Feeds",    order = 10, topic = "Loot, money, XP and reputation", ctype = "LOOT", feed = true },
   system  = { label = "System",         tag = "!", group = "Feeds",    order = 11, topic = "System messages",          ctype = "SYSTEM", feed = true },
+  -- mentions and watch hold copies (the message stays where it was said too)
+  mentions = { label = "Mentions",      tag = "*", group = "Feeds",    order = 5,  topic = "Messages with your name",  ctype = "SYSTEM", color = { 1, 0.82, 0.3 }, feed = true },
+  watch   = { label = "Watch",          tag = "?", group = "Feeds",    order = 6,  topic = "Your alert words, from public chat", ctype = "SYSTEM", color = { 0.45, 0.8, 1 }, feed = true },
+  boss    = { label = "Boss & warnings", tag = "B", group = "Feeds",   order = 7,  topic = "Boss messages and raid warnings", ctype = "RAID_WARNING", feed = true },
   -- Messages switched to "Hide" land here: never listed, but still saved to the history.
   hidden  = { label = "Hidden",         tag = "-", group = "Hidden",   order = 99, topic = "Hidden messages",          ctype = "SYSTEM", feed = true },
 }
@@ -74,8 +81,8 @@ ns.FEED_RULES = {
   { id = "notices", label = "Channel notices", options = { SYS, HIDE },
     tip = "Joining, leaving and moderation notices for chat channels.",
     events = { "CHANNEL_NOTICE", "CHANNEL_NOTICE_USER", "CHANNEL_JOIN", "CHANNEL_LEAVE" } },
-  { id = "boss", label = "Boss / battle", options = { SYS, HIDE },
-    tip = "Boss emotes and whispers, battleground announcements.",
+  { id = "boss", label = "Boss / battle", options = { { "Boss", "boss" }, SYS, HIDE },
+    tip = "Boss emotes and whispers, battleground announcements. Boss also gets a copy of raid warnings.",
     events = { "RAID_BOSS_EMOTE", "RAID_BOSS_WHISPER", "BG_SYSTEM_NEUTRAL", "BG_SYSTEM_ALLIANCE", "BG_SYSTEM_HORDE" } },
   { id = "addons", label = "Addon text", options = { SYS, HIDE },
     tip = "Text printed by addons and by commands such as /played.", events = {} },
@@ -140,6 +147,7 @@ local function NewConv(key, def)
     isWhisper = def.isWhisper, who = def.who, battleNet = def.battleNet, battleTag = def.battleTag,
   }
   ns.convs[key] = c
+  if ns.GROUP_CHATS[key] and ns.SetShut then ns.SetShut(key, false) end    -- someone spoke: open again
   if ns.ArchiveLoad then ns.ArchiveLoad(c) end     -- saved history comes back with the conversation
   if ns.OnConvListChanged then ns.OnConvListChanged() end
   return c
@@ -355,13 +363,108 @@ do
   friends:SetScript("OnEvent", function() ns.Safe(ns.RefreshBNet) end)
 end
 
+-- Nothing in this conversation is waiting any more.
+function ns.MarkSeen(c)
+  c.unread, c.mention, c.since = 0, 0, nil
+end
+
+-- Whispers and group chats can be closed; the rest are hidden or muted instead.
+function ns.CanClose(key)
+  return (ns.GROUP_CHATS[key] or key:find("^w:")) and true or false
+end
+
 function ns.CloseConv(key)
   local c = ns.convs[key]
-  if not c or not key:find("^w:") then return end
+  if not c or not ns.CanClose(key) then return end
   if ns.ArchiveClose then ns.ArchiveClose(c) end   -- hidden only; the saved text is kept
+  -- a group chat stays closed while you are still in the group, until someone speaks there
+  if ns.GROUP_CHATS[key] and ns.SetShut then ns.SetShut(key, true) end
   ns.convs[key] = nil
   if ns.OnConvListChanged then ns.OnConvListChanged() end
   if ns.OnConvClosed then ns.OnConvClosed(key) end
+end
+
+-- Where a copied line came from (that conversation may be gone by now): tag, label, colour.
+function ns.SourceInfo(key)
+  local c = ns.convs[key]
+  if c then return c.tag, c.label, c.color end
+  local t = TEMPLATES[key]
+  if t then return t.tag, t.label, t.color or TypeColor(t.ctype) end
+  return "#", key:match("^ch:(.+)$") or key, TypeColor("CHANNEL")
+end
+
+-- The feeds you can switch off in Settings > Feeds.
+local OPTIONAL = {
+  { "mentions", function() return ns.cfg.mentionFeed end },
+  { "watch",    function() return ns.cfg.watchFeed end },
+  { "boss",     function() return ns.FeedTarget("boss") == "boss" end },
+}
+
+-- List the ones that are on (their saved lines come back); drop the others from the list.
+function ns.SyncFeeds()
+  for _, feed in ipairs(OPTIONAL) do
+    local key = feed[1]
+    if feed[2]() then
+      ns.EnsureConv(key)
+    elseif ns.convs[key] then
+      ns.convs[key] = nil
+      if ns.OnConvListChanged then ns.OnConvListChanged() end
+      if ns.OnConvClosed then ns.OnConvClosed(key) end
+    end
+  end
+end
+
+local function Public(key)
+  return key == "say" or key == "chx" or key:find("^ch:") ~= nil
+end
+
+local function Copy(rec, from, key)
+  local copy = {}
+  for k, v in pairs(rec) do copy[k] = v end
+  copy.from, copy.orig, copy.convKey = from, rec, key
+  ns.AddRecord(ns.EnsureConv(key), copy)
+end
+
+-- A line that has just been filed under `conv` may belong in a feed as well.
+local function CopyToFeeds(conv, rec)
+  local key = conv.key
+  if key == "hidden" then return end
+  if rec.etype == "RAID_WARNING" and ns.FeedTarget("boss") == "boss" then Copy(rec, key, "boss") end
+  if rec.mine then return end
+  if rec.byName and ns.cfg.mentionFeed then Copy(rec, key, "mentions") end
+  if rec.byWord and ns.cfg.watchFeed and Public(key) then Copy(rec, key, "watch") end
+end
+
+local function Same(rec, from)
+  if rec.secret then return rec.orig or rec end      -- protected text can't be compared
+  return from .. "\1" .. tostring(rec.ts) .. "\1" .. tostring(rec.kind == "speech" and rec.body or rec.text)
+end
+
+-- For a view of several conversations: leave out copies of lines it already has.
+function ns.WithoutCopies(list)
+  local have, out = {}, {}
+  for _, rec in ipairs(list) do
+    if not rec.from then have[Same(rec, rec.convKey)] = true end
+  end
+  for _, rec in ipairs(list) do
+    if not rec.from then
+      out[#out + 1] = rec
+    else
+      local id = Same(rec, rec.from)
+      if not have[id] then
+        have[id] = true
+        out[#out + 1] = rec
+      end
+    end
+  end
+  return out
+end
+
+-- The same question for one line as it arrives; shows(key) = that conversation is on screen.
+function ns.IsRepeat(rec, shows)
+  if not rec.from then return false end
+  if shows(rec.from) then return true end
+  return rec.convKey == "watch" and rec.byName and ns.cfg.mentionFeed and shows("mentions") and true or false
 end
 
 -- Baseline entries so the list is not empty before the first line arrives.
@@ -369,11 +472,12 @@ function ns.EnsureBaseline()
   ns.EnsureConv("say")
   ns.EnsureConv("loot")
   ns.EnsureConv("system")
+  ns.SyncFeeds()
   if IsInGuild and IsInGuild() then ns.EnsureConv("guild") end
   if IsInRaid and IsInRaid() then
-    ns.EnsureConv("raid")
+    if not (ns.IsShut and ns.IsShut("raid")) then ns.EnsureConv("raid") end
   elseif IsInGroup and IsInGroup() then
-    ns.EnsureConv("party")
+    if not (ns.IsShut and ns.IsShut("party")) then ns.EnsureConv("party") end
   end
   if GetChannelList then
     local list = { GetChannelList() }
@@ -849,6 +953,7 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
   end
 
   ns.AddRecord(conv, rec)
+  if not backfill then CopyToFeeds(conv, rec) end
 
   if conv.key == "guild" then
     if not backfill then ns.RequestRoster() end        -- levels come from the guild roster

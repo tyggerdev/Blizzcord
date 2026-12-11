@@ -5,7 +5,7 @@
 local ADDON, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.2.0"
+ns.VERSION = "1.3.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
@@ -23,7 +23,7 @@ ns.DEFAULTS = {
   instKinds    = { party = true, raid = true },    -- ... where: party (dungeons) | raid | pvp
   instMinimize = true,        -- ... minimize the window
   instDrawer   = true,        -- ... open the top drawer, showing its own feeds:
-  instFeeds    = { party = true, raid = true, instance = true, whispers = true },
+  instFeeds    = { party = true, raid = true, instance = true, whispers = true, boss = true },
   fade         = false,      -- fade the window chrome when idle (off by default)
   fadeDelay    = 5,           -- seconds without mouse / typing before idle
   idleAlpha    = 0,           -- how visible the chrome stays while idle: 0 = text only, 1 = not faded
@@ -46,7 +46,12 @@ ns.DEFAULTS = {
   locked       = false,       -- window can't be moved or resized
   hidden       = {},          -- [conversation key] = true: not shown in the channel list
   order        = {},          -- [conversation key] = position chosen by the user
+  muted        = {},          -- [conversation key] = true: no glow, count or wake-up
+  firstNames   = true,        -- the channel list shows whispers by first name (Forever)
+  collapsed    = {},          -- [category name] = true: folded away in the channel list
   feeds        = {},          -- [feed rule id] = destination (see Bridge.lua)
+  mentionFeed  = true,        -- a Mentions feed: copies of messages with your name
+  watchFeed    = true,        -- a Watch feed: copies of public messages with your alert words
   multiKey     = "ctrl",      -- hold this and click a channel to add it to the view: ctrl | shift | alt
   channelTips  = true,        -- tooltips on the channel list
   recall       = true,        -- Up / Down in the input line bring back messages and commands

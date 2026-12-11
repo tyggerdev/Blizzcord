@@ -494,20 +494,26 @@ function PAGES.chat(p)
 
   Toggle(p, y, "Show class icon", function() return cfg.showIcon end,
     function(v) ns.Set("showIcon", v); Redraw() end)
-  y = y + 24
+  y = y + 22
   Toggle(p, y, "Show level", function() return cfg.showLevel end,
     function(v) ns.Set("showLevel", v); Redraw() end)
-  y = y + 24
+  y = y + 22
+  if ns.IS_FOREVER then
+    Toggle(p, y, "First names only in the left pane", function() return cfg.firstNames end,
+      function(v) ns.Set("firstNames", v); ns.RefreshRail() end,
+      "Lists whispers by first name. Off shows both names. The chat always shows both.")
+    y = y + 22
+  end
   Toggle(p, y, "Up arrow recalls entries", function() return cfg.recall end,
     function(v) ns.SetRecall(v) end,
     "Up and Down in the input line step through your messages and / commands (use Alt+Up for /cast, /target and other protected commands). While typing, the arrow keys then work on the text instead of moving your character.")
-  y = y + 24
+  y = y + 22
   Toggle(p, y, "Message reactions", function() return cfg.reactions end,
     function(v) ns.Set("reactions", v); ns.RenderAll() end,
     "Hover a message to react to it. Only people using Blizzcord see reactions, and nothing is posted in chat. Works in guild, group, whispers and custom channels, not in Say or the public channels.")
-  y = y + 24
+  y = y + 22
   Hint(p, "Time follows the game's chat timestamp and clock settings.", y)
-  y = y + 28
+  y = y + 24
 
   -- sample chat and a pretend instance (the same as /blizzcord test <kind>)
   local function Test(kind) ns.Safe(ns.RunTest, kind) end
@@ -796,11 +802,21 @@ function PAGES.feeds(p)
     Tooltip(lab, rule.label, rule.tip)
     Segment(p, y, rule.options,
       function() return ns.FeedTarget(rule.id) end,
-      function(v) ns.SetEntry("feeds", rule.id, v) end,
+      function(v)
+        ns.SetEntry("feeds", rule.id, v)
+        ns.SyncFeeds()                       -- the Boss feed comes and goes with its rule
+      end,
       118, PANEL_W - 130)
-    y = y + 25
+    y = y + 23
   end
-  Hint(p, "Applies to new messages. Hidden ones are still saved.", y + 4)
+  Hint(p, "Applies to new messages. Hidden ones are still saved.", y + 3)
+  Divider(p, y + 21)
+  Toggle(p, y + 27, "Mentions feed", function() return cfg.mentionFeed end,
+    function(v) ns.Set("mentionFeed", v); ns.SyncFeeds() end,
+    "Collects a copy of every message with your name. The original stays where it was said.")
+  Toggle(p, y + 49, "Watch feed", function() return cfg.watchFeed end,
+    function(v) ns.Set("watchFeed", v); ns.SyncFeeds() end,
+    "Collects public channel and Say messages with your alert words (Settings > Alerts).")
 end
 
 -- Pop-ups and sounds, one switch each.

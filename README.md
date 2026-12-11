@@ -41,7 +41,11 @@ captures from the game, so fonts and spacing can differ slightly.*
 
 ## Features
 - **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
-  Feeds, with unread glow and mention counts. Hide or reorder channels.
+  Feeds, with unread glow and mention counts. Hide, reorder or mute channels, collapse a category, and
+  drag its edge to set the width.
+- **Search** your saved history from the magnifier tab beside the window: all chats or just one, with the
+  surrounding chat a click away, and a copy button.
+- **A "NEW" line** where you left off, including what arrived while the window was minimized.
 - **Reactions:** hover a message to react to it. Only other Blizzcord users see reactions, and nothing is
   posted in chat. They work in guild, officer, group, whispers and custom channels, not in Say or the
   public channels.
@@ -56,13 +60,15 @@ captures from the game, so fonts and spacing can differ slightly.*
   slides down to the title bar and input line.
 - **Alerts:** optional pop-ups and sounds for whispers, your name, your own alert words and raid
   warnings, with quiet options for combat and instances.
-- **Feeds:** choose where NPC chatter, XP, achievements, notices and addon messages go, or hide them.
+- **Feeds:** Mentions, Watch (your alert words, from public chat), Boss & warnings, loot and system.
+  Choose where NPC chatter, XP, achievements, notices and addon messages go, or hide them.
 - **Up / Down** in the input line bring back your messages (with their channel) and `/` commands.
   Protected commands such as `/cast` and `/target` can only be recalled with the game's own **Alt+Up**.
 - **Copy chat** to the clipboard, and a members / recent speakers drawer: click a name to whisper them.
 - **Right-click a name** in the drawer or on a whisper conversation to invite to your group or guild, add
   as a friend, ignore, look them up or copy the name. Right-clicking a name in the messages opens the
-  game's own menu, with **Invite to guild** added.
+  game's own menu, with **Invite to guild** added. Right-click a channel to mute it, or party and raid
+  chat to close them.
 - **Top drawer** (optional): switch it on in the Window settings, pick what it shows (loot, system,
   whispers, guild, any channel), and roll it up from the title bar to watch those beside your chat. It
   stays open when the window is minimized, and what you see there counts as read.
@@ -85,6 +91,7 @@ The version folder is `_forever_` or `_retail_`. The same zip works in both.
 | `/bc settings` | open the settings |
 | `/bc test` | add sample chat to try the layout (not saved) |
 | `/bc test enter` / `leave` | try instance mode without going anywhere |
+| `/bc search <words>` | search your saved history |
 | `/bc copy` | open the current view as text |
 | `/bc reset` | restore the window's size and position |
 | `/bc stock on` / `off` | show or hide Blizzard's chat |

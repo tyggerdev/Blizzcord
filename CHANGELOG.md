@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.0
+- New: search your saved history from the magnifier tab beside the window, or with /bc search. Every word
+  has to match, you can look in all chats or only the one you are reading, and clicking a date shows the
+  chat around it. The copy icon copies what is listed.
+- New: mute a channel from its right-click menu. It stays in the list without glowing, counting or waking
+  the window. Your name in a muted channel still shows, and a muted whisper stays quiet.
+- New feeds: Mentions (messages with your name), Watch (your alert words, from public chat) and
+  Boss & warnings. They can go in the top drawer too, and Boss & warnings is ticked for instance mode.
+- Boss messages and battleground announcements now go to Boss & warnings instead of System. You can send
+  them back in Settings > Feeds.
+- New: collapse and expand the categories in the channel list.
+- New: drag the line between the channel list and the chat to set its width. After /reload it fits the
+  names again, and a double-click on the line does the same.
+- New: right-click party, raid or instance chat to close it.
+- New: click the input line to start typing.
+- On Forever the channel list shows whispers by first name. Switch it off in Settings > Chat.
+- The "NEW" line now also marks what arrived while the window was minimized and works with several
+  channels shown, with a button to scroll up to it.
+
 ## 1.2.0
 - New: instance mode, in its own Instance settings tab (off until you switch it on). Inside a dungeon,
   raid or battleground the window can minimize and the top drawer roll out with its own choice of chat.

@@ -117,6 +117,7 @@ ev:RegisterEvent("PLAYER_TARGET_CHANGED")
 ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
 pcall(ev.RegisterEvent, ev, "LOADING_SCREEN_ENABLED")     -- registering an unknown event errors
 pcall(ev.RegisterEvent, ev, "LOADING_SCREEN_DISABLED")
+pcall(ev.RegisterEvent, ev, "GROUP_LEFT")
 ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "LOADING_SCREEN_ENABLED" then
     loading = true
@@ -142,6 +143,12 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     end
     C_Timer.After(2, late)
     C_Timer.After(6, late)
+    -- a group that ended while you were away doesn't keep its chat closed
+    C_Timer.After(10, function()
+      if not (IsInGroup and IsInGroup()) then ns.Safe(ns.ClearShut) end
+    end)
+  elseif event == "GROUP_LEFT" then
+    ns.Safe(ns.ClearShut)
   elseif event == "UPDATE_CHAT_WINDOWS" or event == "CHANNEL_UI_UPDATE" then
     ns.Safe(ns.InstallBridges)
     ns.EnsureBaseline()
@@ -178,8 +185,9 @@ end)
 function ns.ClearAll()
   for _, c in pairs(ns.convs) do
     c.history = {}
-    c.unread, c.mention, c.newFrom = 0, 0, nil
+    ns.MarkSeen(c)
   end
+  W.newMark = nil
   if W.smf then ns.RenderAll() end
   ns.MarkRailDirty()
 end
@@ -243,6 +251,10 @@ function TESTS.channels(me)
   Fake("CHANNEL", "Thessaly", "PRIEST", "it's by Moonbrook, follow the road south", 1, "General", 1, 0.75, 0.75)
   Fake("GUILD", "Ragnok", "SHAMAN", "Deadmines night Friday 8pm, bring flasks", nil, nil, 0.25, 1, 0.25)
   Fake("GUILD", "Vexa", "ROGUE", "I'm in, " .. me .. " you coming?", nil, nil, 0.25, 1, 0.25)
+  local word = ns.AlertWords()[1]        -- something for the Watch feed, if you have alert words
+  if word then
+    Fake("CHANNEL", "Syl", "HUNTER", "LFM " .. word .. ", need one more", 4, "LookingForGroup", 1, 0.75, 0.75)
+  end
 end
 
 function TESTS.whisper()
@@ -268,6 +280,9 @@ function TESTS.raid(me)
   Fake("RAID", "Nox", "WARLOCK", "cookies are out", nil, nil, 1, 0.5, 0)
   Fake("RAID", "Thessaly", "PRIEST", me .. " you're in group 3", nil, nil, 1, 0.5, 0)
   Fake("RAID_WARNING", "Ragnok", "SHAMAN", "STACK ON THE TANK", nil, nil, 1, 0.28, 0)
+  fakeID = fakeID + 1                    -- a boss emote, for the Boss & warnings feed
+  ns.Ingest("Onyxia takes a deep breath...", 1, 0.86, 0, nil, "CHAT_MSG_RAID_BOSS_EMOTE",
+    { "", "Onyxia", "", "", "", "", 0, 0, "", 0, fakeID, nil }, false)
 end
 
 local TEST_ORDER = { "channels", "whisper", "party", "raid" }
@@ -332,6 +347,7 @@ local HELP = {
   "/blizzcord layout grouped|line",
   "/blizzcord toast <seconds>   (0 = stay until clicked)",
   "/blizzcord settings   (or the gear in the title bar)   /blizzcord copy",
+  "/blizzcord search <words>   (saved history, or the magnifier tab beside the window)",
   "/blizzcord fade on|off   /blizzcord fadedelay <seconds>   /blizzcord idlealpha 0-100   /blizzcord idlecollapse on|off",
   "/blizzcord names   (shows how player names were read; include this when reporting a name problem)",
   "/blizzcord rail   /blizzcord members   /blizzcord min   /blizzcord fancy on|off",
@@ -380,6 +396,8 @@ local function Slash(msg)
     if n and n >= 0 and n <= 100 then ns.SetIdleAlpha(n / 100) else ns.Print("usage: /blizzcord idlealpha 0-100   (0 = text only)") end
   elseif cmd == "settings" or cmd == "config" then
     ns.ToggleSettings()
+  elseif cmd == "search" or cmd == "find" then
+    ns.ToggleSearch(arg)
   elseif cmd == "copy" then
     ns.ToggleCopy()
   elseif cmd == "names" then

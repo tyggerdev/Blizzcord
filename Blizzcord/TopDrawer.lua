@@ -32,6 +32,7 @@ local function Where() return D.inst and "Settings > Instance." or "Settings > W
 -- Everything that can be picked besides the chat channels. "whispers" = every whisper chat.
 local FIXED = {
   { "loot", "Loot & rewards" }, { "system", "System" }, { "whispers", "Whispers" },
+  { "mentions", "Mentions" }, { "watch", "Watch" }, { "boss", "Boss & warnings" },
   { "say", "Say" }, { "guild", "Guild" }, { "officer", "Officers" },
   { "party", "Party" }, { "raid", "Raid" }, { "instance", "Instance" },
 }
@@ -87,6 +88,10 @@ end
 -- ---------------------------------------------------------------------------
 -- Where a line came from, when more than one conversation is on show.
 local function Source(rec)
+  if rec.from then
+    local tag, _, color = ns.SourceInfo(rec.from)
+    return format("|cff%s[%s]|r ", ns.RGB2Hex(color[1], color[2], color[3]), tag)
+  end
   local c = D.many and ns.convs[rec.convKey]
   if not c then return "" end
   local tag = c.tag
@@ -125,8 +130,8 @@ local function MarkRead()
   if not Reading() then return end
   local changed = false
   for _, c in pairs(ns.convs) do
-    if (c.unread > 0 or c.mention > 0) and Watched(c) then
-      c.unread, c.mention = 0, 0
+    if (c.unread > 0 or c.mention > 0 or c.since) and Watched(c) then
+      ns.MarkSeen(c)
       changed = true
     end
   end
@@ -156,6 +161,7 @@ function ns.RenderTopDrawer()
     if a.ts ~= b.ts then return a.ts < b.ts end
     return a.seq < b.seq
   end)
+  all = ns.WithoutCopies(all)
   smf:Clear()
   for i = max(1, #all - KEEP + 1), #all do Add(all[i]) end
   smf:ScrollToBottom()
@@ -174,6 +180,7 @@ function ns.TopDrawerRecord(conv, rec)
     D.dirty = true
     return
   end
+  if ns.IsRepeat(rec, function(key) local c = ns.convs[key]; return c ~= nil and Watched(c) end) then return end
   Add(rec)
   D.empty:Hide()
 end

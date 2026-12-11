@@ -55,7 +55,8 @@ local function Serialize(rec)
     Clean(ns.StableText(rec.author)),
     (type(rec.link) == "string" and rec.link:find("^BNplayer")) and "" or Clean(rec.link),
     ns.RGB2Hex(rec.r, rec.g, rec.b),
-    type(rec.etype) == "string" and rec.etype or "",
+    -- a copy in a feed also records where it came from: "EVENT>conversation"
+    (type(rec.etype) == "string" and rec.etype or "") .. (rec.from and (">" .. Clean(rec.from)) or ""),
     rec.level and tostring(rec.level) or "",
     Clean(ns.StableText(speech and rec.body or rec.text)),
   }, SEP)
@@ -81,7 +82,10 @@ local function Deserialize(s)
   local ts = tonumber(t[1])
   if not ts then return nil end
   local r, g, b = ns.Hex2RGB(t[7] ~= "" and t[7] or "ffffff")
+  local etype, from = t[8]:match("^(.-)>(.+)$")
+  if from then t[8] = etype end
   local rec = {
+    from = from,
     ts = ts, old = true, archived = true, r = r, g = g, b = b,
     kind = (t[2] == "s") and "speech" or "line",
     mine = t[3]:find("m", 1, true) and true or nil,
@@ -257,11 +261,163 @@ function ns.ArchiveLoad(conv)
   end
 end
 
+-- ---------------------------------------------------------------------------
+-- Searching everything saved
+-- ---------------------------------------------------------------------------
+-- A conversation's saved lines in pieces, newest first: the loose lines, then each block.
+local function Pieces(c)
+  local out = {}
+  if type(c.log) == "table" and #c.log > 0 then out[1] = c.log end
+  local blocks = type(c.blocks) == "table" and c.blocks or {}
+  for b = #blocks, 1, -1 do out[#out + 1] = blocks[b] end
+  return out
+end
+
+local function LinesOf(piece)
+  if type(piece) == "table" then return piece end
+  local lines = {}
+  for line in tostring(piece):gmatch("[^\n]+") do lines[#lines + 1] = line end
+  return lines
+end
+
+local function Saved(c, line)
+  local rec = Deserialize(line)
+  if not rec then return nil end
+  if c.battleTag and rec.kind == "speech" and not rec.mine then rec.author = c.label end
+  ns.Resplit(rec)
+  return rec
+end
+
+-- Look for lines holding every word of `query`. `only` limits it to those conversations.
+-- Call Step(pieces) until it says it is done, then Results(): the newest `limit` matches,
+-- oldest first, and whether there were more.
+function ns.SearchStart(query, only, limit)
+  local words = {}
+  for w in lower(query or ""):gmatch("%S+") do words[#words + 1] = w end
+  if #words == 0 then return nil end
+  local first = words[1]                     -- the longest word rules most lines out
+  for _, w in ipairs(words) do if #w > #first then first = w end end
+
+  local todo = {}
+  for saved, c in pairs(Arch().convs) do
+    -- channels once saved under their full name belong to the channel
+    local key = saved:find("^ch:") and saved:match("^(.-) %- ") or saved
+    if not only or only[key] then
+      local found = { n = 0 }
+      for _, piece in ipairs(Pieces(c)) do
+        todo[#todo + 1] = { saved = saved, key = key, c = c, piece = piece, found = found }
+      end
+    end
+  end
+
+  local hits, at, more = {}, 0, false
+
+  local function Matches(rec)
+    local text = rec.kind == "speech" and ((rec.author or "") .. ": " .. rec.text) or rec.text
+    text = lower(ns.StripEscapes(text))
+    for _, w in ipairs(words) do
+      if not text:find(w, 1, true) then return false end
+    end
+    return true
+  end
+
+  local job = { words = words }
+
+  function job.Step(budget)
+    while budget > 0 and at < #todo do
+      at, budget = at + 1, budget - 1
+      local t = todo[at]
+      if type(t.piece) == "table" or lower(t.piece):find(first, 1, true) then
+        local lines = LinesOf(t.piece)
+        for i = #lines, 1, -1 do
+          if lower(lines[i]):find(first, 1, true) then
+            local rec = Saved(t.c, lines[i])
+            -- feed copies would list a message twice, unless that feed is what you search
+            if rec and (only or not rec.from) and Matches(rec) then
+              if t.found.n >= limit then
+                more = true
+                break
+              end
+              t.found.n = t.found.n + 1
+              hits[#hits + 1] = { rec = rec, key = t.key, saved = t.saved, line = lines[i], n = #hits }
+            end
+          end
+        end
+      end
+    end
+    return at >= #todo
+  end
+
+  function job.Results()
+    table.sort(hits, function(a, b)
+      if a.rec.ts ~= b.rec.ts then return a.rec.ts < b.rec.ts end
+      return a.n > b.n                       -- found newest first
+    end)
+    local out = {}
+    for i = math.max(1, #hits - limit + 1), #hits do out[#out + 1] = hits[i] end
+    return out, more or #hits > limit
+  end
+
+  return job
+end
+
+-- Up to `n` lines either side of a saved line: the records, oldest first, and its place.
+function ns.SearchAround(saved, line, n)
+  local c = Arch().convs[saved]
+  if not c then return {} end
+  local newer, older, found = {}, {}, false
+  for _, piece in ipairs(Pieces(c)) do
+    local lines = LinesOf(piece)
+    for i = #lines, 1, -1 do
+      if found then
+        if #older >= n then break end
+        older[#older + 1] = lines[i]
+      elseif lines[i] == line then
+        found = true
+      else
+        newer[#newer + 1] = lines[i]
+        if #newer > n then table.remove(newer, 1) end
+      end
+    end
+    if found and #older >= n then break end
+  end
+  if not found then return {} end
+  local out, at = {}, nil
+  for i = #older, 1, -1 do out[#out + 1] = Saved(c, older[i]) end
+  out[#out + 1] = Saved(c, line)
+  at = #out
+  for i = #newer, 1, -1 do out[#out + 1] = Saved(c, newer[i]) end
+  return out, at
+end
+
 -- Closing a whisper tab only hides it; the saved text stays and comes back if
 -- that person writes again.
 function ns.ArchiveClose(conv)
   local c = Arch().convs[ns.ArchiveKey(conv)]
   if c then c.closed = true end
+end
+
+-- Group chats you closed (per character). Kept apart from the saved text, because a
+-- group chat can be closed before anything was ever said in it.
+function ns.IsShut(key)
+  local shut = Arch().shut
+  return shut ~= nil and shut[key] == true
+end
+
+function ns.SetShut(key, on)
+  local a = Arch()
+  if on then
+    a.shut = a.shut or {}
+    a.shut[key] = true
+  elseif a.shut then
+    a.shut[key] = nil
+    if not next(a.shut) then a.shut = nil end
+  end
+end
+
+-- You left the group: the next one starts with its chat showing.
+function ns.ClearShut()
+  Arch().shut = nil
 end
 
 -- Whisper tabs from earlier sessions that were not closed.

@@ -1,7 +1,8 @@
 -- Blizzcord / Menu
 -- Right-click on a name. In the names drawer and on whisper conversations this is
 -- Blizzcord's own menu, built with the game's menu system. Names in the messages
--- keep the game's menu; "Invite to guild" is added to it.
+-- keep the game's menu; "Invite to guild" is added to it. Every other row in the
+-- channel list gets the same menu with "Mute" (and "Close chat" where it can close).
 --
 -- A "person" is { who = character name } or { battleNet = true, battleTag = ... },
 -- with an optional label for the title and conv = key of their whisper conversation.
@@ -164,7 +165,9 @@ function ns.NameActions(person)
 
   if person.conv then
     gap()
-    add("Close chat", function() ns.CloseConv(person.conv) end)
+    local muted = ns.cfg.muted[person.conv]
+    add(muted and "Unmute" or "Mute", function() ns.SetMuted(person.conv, not muted) end)
+    if ns.CanClose(person.conv) then add("Close chat", function() ns.CloseConv(person.conv) end) end
   end
   return list
 end
