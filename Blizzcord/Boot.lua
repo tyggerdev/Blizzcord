@@ -7,6 +7,57 @@ local W = ns.W
 local format = string.format
 
 -- ---------------------------------------------------------------------------
+-- Instance mode (Settings > Instance): inside a dungeon, raid or battleground the window
+-- minimizes and the top drawer shows its own feeds; leaving puts things back. The saved
+-- window and drawer settings are never changed, so logging out inside loses nothing.
+-- ---------------------------------------------------------------------------
+local KINDS = { party = "party", scenario = "party", raid = "raid", pvp = "pvp", arena = "pvp" }
+
+local testKind          -- set by the "Enter instance" test button, until you leave or travel
+
+local function InstanceKind()
+  if testKind then return testKind end
+  if not IsInInstance then return nil end
+  local inside, kind = IsInInstance()
+  return inside and KINDS[kind] or nil
+end
+
+local function LeaveInstance()
+  local was = W.inst
+  if not was then return end
+  W.inst = nil
+  if was.minimized ~= nil then ns.SetMinimized(was.minimized, false, true) end
+  if was.drawer then ns.TopDrawerInstance(false) end
+end
+
+local function EnterInstance()
+  W.inst = { drawer = cfg.instDrawer }
+  if cfg.instMinimize then
+    W.inst.minimized = W.minimized
+    ns.SetMinimized(true, false, true)
+  end
+  if cfg.instDrawer then ns.TopDrawerInstance(true) end   -- after minimizing: it sits on the title bar
+end
+
+-- `changed`: the instance settings were edited, so start again from your usual setup.
+-- `travelled`: you really changed place, which ends a test.
+function ns.UpdateInstance(changed, travelled)
+  if not W.win then return end
+  if travelled then testKind = nil end
+  local kind = cfg.instMode and InstanceKind()
+  local want = kind and cfg.instKinds[kind]
+  if W.inst and (changed or not want) then LeaveInstance() end
+  if want and not W.inst then EnterInstance() end
+end
+
+-- Changing place is checked once the loading screen has gone, so the slide is seen.
+local loading = false
+
+local function Travelled()
+  if not loading then ns.Safe(ns.UpdateInstance, false, true) end
+end
+
+-- ---------------------------------------------------------------------------
 -- Startup
 -- ---------------------------------------------------------------------------
 local booted = false
@@ -64,8 +115,15 @@ ev:RegisterEvent("GUILD_ROSTER_UPDATE")
 ev:RegisterEvent("PLAYER_LEVEL_UP")
 ev:RegisterEvent("PLAYER_TARGET_CHANGED")
 ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+pcall(ev.RegisterEvent, ev, "LOADING_SCREEN_ENABLED")     -- registering an unknown event errors
+pcall(ev.RegisterEvent, ev, "LOADING_SCREEN_DISABLED")
 ev:SetScript("OnEvent", function(_, event, arg1)
-  if event == "ADDON_LOADED" then
+  if event == "LOADING_SCREEN_ENABLED" then
+    loading = true
+  elseif event == "LOADING_SCREEN_DISABLED" then
+    loading = false
+    C_Timer.After(0.3, Travelled)
+  elseif event == "ADDON_LOADED" then
     if arg1 == ADDON then ns.LoadSaved() end
   elseif event == "PLAYER_LOGIN" then
     Boot()
@@ -76,6 +134,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     ns.Safe(ns.InstallBridges)
     ns.EnsureBaseline()
     ns.MaybeDefaultGuild()
+    C_Timer.After(1.5, Travelled)       -- in case no loading screen event follows
     -- late passes: some chat windows open a moment after login, guild info can arrive late
     local function late()
       ns.Safe(ns.InstallBridges); ns.EnsureBaseline(); ns.RestoreSelection(false)
@@ -88,6 +147,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     ns.EnsureBaseline()
     ns.RestoreSelection(false)
   elseif event == "CHAT_MSG_CHANNEL_NOTICE" or event == "ZONE_CHANGED_NEW_AREA" then
+    if event == "ZONE_CHANGED_NEW_AREA" then C_Timer.After(0.3, Travelled) end
     -- the channel list updates a moment after the notice / zone change
     C_Timer.After(0.5, function()
       ns.Safe(ns.EnsureBaseline)
@@ -212,10 +272,34 @@ end
 
 local TEST_ORDER = { "channels", "whisper", "party", "raid" }
 
+-- Pretend to enter or leave an instance, to try instance mode without going anywhere.
+local function TestInstance(which)
+  if which == "leave" then
+    testKind = nil
+    ns.UpdateInstance()
+    return
+  end
+  if not cfg.instMode then
+    ns.Print("switch on instance mode first (Settings > Instance).")
+    return
+  end
+  local kind
+  for _, k in ipairs({ "party", "raid", "pvp" }) do
+    if cfg.instKinds[k] then kind = k break end
+  end
+  if not kind then
+    ns.Print("instance mode isn't set to be used anywhere (Settings > Instance > Use it in).")
+    return
+  end
+  testKind = kind
+  ns.UpdateInstance()
+end
+
 local function RunTest(which)
   which = (which or ""):lower()
+  if which == "enter" or which == "leave" then return TestInstance(which) end
   if which ~= "" and not TESTS[which] then
-    ns.Print("usage: /blizzcord test   or   /blizzcord test whisper|party|raid|channels")
+    ns.Print("usage: /blizzcord test   or   /blizzcord test whisper|party|raid|channels|enter|leave")
     return
   end
   -- sample lines are never written to the permanent archive (it can't be emptied)
@@ -253,7 +337,7 @@ local HELP = {
   "/blizzcord rail   /blizzcord members   /blizzcord min   /blizzcord fancy on|off",
   "/blizzcord bg <0-100|auto>   /blizzcord font <size>   /blizzcord icons auto|modern|midnight",
   "/blizzcord stock on|off   (Blizzard's chat visible again)   /blizzcord im on|off",
-  "/blizzcord test [whisper|party|raid|channels]   (sample chat, not saved)",
+  "/blizzcord test [whisper|party|raid|channels]   (sample chat, not saved)   /blizzcord test enter|leave   (instance mode)",
   "/blizzcord clear (window only)   /blizzcord history   /blizzcord pos   /blizzcord reset   /blizzcord debug",
 }
 

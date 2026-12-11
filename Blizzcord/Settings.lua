@@ -15,7 +15,7 @@ local TOP = 54                -- title bar + tab bar
 
 local TABS = {
   { "look", "Look" }, { "chat", "Chat" }, { "window", "Window" }, { "channels", "Channels" }, { "feeds", "Feeds" },
-  { "alerts", "Alerts" },
+  { "alerts", "Alerts" }, { "instance", "Instance" },
 }
 
 local S = { refreshers = {}, built = false, pages = {}, tabs = {} }
@@ -505,16 +505,101 @@ function PAGES.chat(p)
   Toggle(p, y, "Message reactions", function() return cfg.reactions end,
     function(v) ns.Set("reactions", v); ns.RenderAll() end,
     "Hover a message to react to it. Only people using Blizzcord see reactions, and nothing is posted in chat. Works in guild, group, whispers and custom channels, not in Say or the public channels.")
-  y = y + 26
+  y = y + 24
   Hint(p, "Time follows the game's chat timestamp and clock settings.", y)
-  y = y + 36
+  y = y + 28
 
-  -- sample chat (the same as /blizzcord test <kind>)
-  Label(p, "Test chat", y)
+  -- sample chat and a pretend instance (the same as /blizzcord test <kind>)
+  local function Test(kind) ns.Safe(ns.RunTest, kind) end
+  Label(p, "Test", y)
   Buttons(p, y + 15, {
-    { "Whisper", "whisper" }, { "Party", "party" }, { "Raid", "raid" }, { "All", "" },
-  }, function(kind) ns.Safe(ns.RunTest, kind) end)
-  Hint(p, "Samples aren't saved. Don't send messages from a test row.", y + 40)
+    { "Whisper", "whisper" }, { "Party", "party" }, { "Raid", "raid" }, { "All chat", "" },
+  }, Test)
+  Buttons(p, y + 39, { { "Enter instance", "enter" }, { "Leave instance", "leave" } }, Test)
+  Hint(p, "Samples aren't saved. Don't send messages from a test row.", y + 64)
+end
+
+local function Divider(parent, y)
+  local line = parent:CreateTexture(nil, "BORDER")
+  line:SetPoint("TOPLEFT", 12, -y)
+  line:SetPoint("TOPRIGHT", -12, -y)
+  line:SetHeight(1)
+  RegTex(line, "sep")
+end
+
+-- Chips: small on / off boxes with a dot, three to a row.
+local CHIP_COLS, CHIP_ROW, CHIP_GAP = 3, 21, 2
+local CHIP_W = (INNER_W - CHIP_GAP * (CHIP_COLS - 1)) / CHIP_COLS
+
+local function Chip(parent, i, y)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(CHIP_W, 19)
+  b:SetPoint("TOPLEFT", 12 + ((i - 1) % CHIP_COLS) * (CHIP_W + CHIP_GAP), -(y + floor((i - 1) / CHIP_COLS) * CHIP_ROW))
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  b.dot = b:CreateTexture(nil, "ARTWORK")
+  b.dot:SetSize(7, 7)
+  b.dot:SetPoint("LEFT", 5, 0)
+  b.fs = FS(b, 11, "dim", "")
+  b.fs:SetPoint("LEFT", 16, 0)
+  b.fs:SetWidth(CHIP_W - 18)
+  b.fs:SetHeight(14)
+  b.fs:SetWordWrap(false)
+  return b
+end
+
+local function PaintChip(b, label, picked)
+  local th = ns.Theme()
+  b.bg:SetColorTexture(unpack(picked and th.activebg or th.inbg))
+  b.dot:SetTexture(MEDIA .. (picked and "dot.tga" or "ring.tga"))
+  b.dot:SetVertexColor(H(picked and th.accent or th.faint))
+  b.fs:SetText(label)
+  b.fs:SetTextColor(H(picked and th.text or th.dim))
+end
+
+-- What a drawer shows: a chip for each, while `shown()` is true. The panel keeps its
+-- size, so a very long list scrolls (the wheel works anywhere on the page).
+-- `which` is the setting the picks are kept in; `title()` is the line above them.
+local function FeedChips(page, parent, y, which, shown, title)
+  local label = Label(parent, "", y)
+  local first = y + 16
+  local rows = floor((PANEL_H - TOP - first - 4) / CHIP_ROW)
+  local chips, offset = {}, 0
+
+  local function Fill()
+    local on = shown() and true or false
+    local choices = on and ns.TopDrawerChoices(cfg[which]) or {}
+    local hidden = max(0, math.ceil(#choices / CHIP_COLS) - rows)
+    offset = max(0, min(offset, hidden))
+    label:SetShown(on)
+    label:SetText(title() .. (hidden > 0 and " (scroll for more)" or ""))
+    local count = max(0, min(#choices - offset * CHIP_COLS, rows * CHIP_COLS))
+    for i = 1, count do
+      local choice = choices[offset * CHIP_COLS + i]
+      local b = chips[i]
+      if not b then
+        b = Chip(parent, i, first)
+        b:SetScript("OnClick", function(self)
+          if self.key then
+            ns.SetTopDrawerChoice(self.key, not cfg[which][self.key], which)
+            Refresh()
+          end
+        end)
+        chips[i] = b
+      end
+      b.key = choice.key
+      PaintChip(b, choice.label, cfg[which][choice.key] and true or false)
+      b:Show()
+    end
+    for i = count + 1, #chips do chips[i]:Hide() end
+  end
+
+  page:EnableMouseWheel(true)
+  page:SetScript("OnMouseWheel", function(_, delta)
+    offset = offset - delta
+    Fill()
+  end)
+  OnRefresh(Fill)
 end
 
 function PAGES.window(p)
@@ -538,79 +623,61 @@ function PAGES.window(p)
     function(v) return floor(v + 0.5) .. " s" end)
   y = y + 36
 
-  local line = p:CreateTexture(nil, "BORDER")
-  line:SetPoint("TOPLEFT", 12, -y)
-  line:SetPoint("TOPRIGHT", -12, -y)
-  line:SetHeight(1)
-  RegTex(line, "sep")
+  Divider(p, y)
   y = y + 4
   Toggle(p, y, "Top drawer", function() return cfg.topDrawer end,
     function(v) ns.SetTopDrawerEnabled(v) end,
     "A drawer that rolls up from the title bar, to keep an eye on other chat. Open it with the arrow on top of the window and drag its top edge to resize it. What it shows while open counts as read.")
   y = y + 24
+  FeedChips(p, p, y, "topFeeds", function() return cfg.topDrawer end,
+    function() return (ns.W.inst and ns.W.inst.drawer) and "Show outside instances" or "Show in the drawer" end)
+end
 
-  -- what the drawer shows: a switch for each, three to a row, only while it is on.
-  -- The panel keeps its size, so a very long list scrolls.
-  local label = Label(p, "Show in the drawer", y)
-  local first, cols, rowH, gap = y + 16, 3, 21, 2
-  local chipW = (INNER_W - gap * (cols - 1)) / cols
-  local rows = floor((PANEL_H - TOP - first - 4) / rowH)
-  local chips, offset = {}, 0
+-- What changes while you are inside a dungeon, raid or battleground.
+local INSTANCE_KINDS = { { "party", "Dungeons" }, { "raid", "Raids" }, { "pvp", "PvP" } }
 
-  local function Chip(i)
-    local b = CreateFrame("Button", nil, p)
-    b:SetSize(chipW, 19)
-    b:SetPoint("TOPLEFT", 12 + ((i - 1) % cols) * (chipW + gap), -(first + floor((i - 1) / cols) * rowH))
-    b.bg = b:CreateTexture(nil, "BACKGROUND")
-    b.bg:SetAllPoints()
-    b.dot = b:CreateTexture(nil, "ARTWORK")
-    b.dot:SetSize(7, 7)
-    b.dot:SetPoint("LEFT", 5, 0)
-    b.fs = FS(b, 11, "dim", "")
-    b.fs:SetPoint("LEFT", 16, 0)
-    b.fs:SetWidth(chipW - 18)
-    b.fs:SetHeight(14)
-    b.fs:SetWordWrap(false)
-    b:SetScript("OnClick", function(self)
-      if self.key then
-        ns.SetTopDrawerChoice(self.key, not cfg.topFeeds[self.key])
-        Refresh()
-      end
+function PAGES.instance(p)
+  local function Changed(key, value)
+    ns.Set(key, value)
+    ns.UpdateInstance(true)
+  end
+
+  local y = 4
+  Toggle(p, y, "Instance mode", function() return cfg.instMode end,
+    function(v) Changed("instMode", v) end)
+  y = y + 24
+  Hint(p, "Changes the window while you're inside, and puts your usual setup back when you leave.", y)
+  y = y + 30
+
+  -- the rest shows only while the mode is on
+  local body = CreateFrame("Frame", nil, p)
+  body:SetPoint("TOPLEFT")
+  body:SetPoint("BOTTOMRIGHT")
+  OnRefresh(function() body:SetShown(cfg.instMode) end)
+
+  Divider(body, y)
+  y = y + 8
+  Label(body, "Use it in", y)
+  for i, kind in ipairs(INSTANCE_KINDS) do
+    local b = Chip(body, i, y + 15)
+    b:SetScript("OnClick", function()
+      ns.SetEntry("instKinds", kind[1], (not cfg.instKinds[kind[1]]) or nil)
+      ns.UpdateInstance(true)
+      Refresh()
     end)
-    chips[i] = b
-    return b
+    OnRefresh(function() PaintChip(b, kind[2], cfg.instKinds[kind[1]] and true or false) end)
   end
+  y = y + 44
 
-  local function Fill()
-    local on = cfg.topDrawer and true or false
-    local choices = on and ns.TopDrawerChoices() or {}
-    local hidden = max(0, math.ceil(#choices / cols) - rows)
-    offset = max(0, min(offset, hidden))
-    label:SetShown(on)
-    label:SetText(hidden > 0 and "Show in the drawer (scroll for more)" or "Show in the drawer")
-    local th = ns.Theme()
-    local shown = max(0, min(#choices - offset * cols, rows * cols))
-    for i = 1, shown do
-      local choice = choices[offset * cols + i]
-      local b = chips[i] or Chip(i)
-      local picked = cfg.topFeeds[choice.key] and true or false
-      b.key = choice.key
-      b.bg:SetColorTexture(unpack(picked and th.activebg or th.inbg))
-      b.dot:SetTexture(MEDIA .. (picked and "dot.tga" or "ring.tga"))
-      b.dot:SetVertexColor(H(picked and th.accent or th.faint))
-      b.fs:SetText(choice.label)
-      b.fs:SetTextColor(H(picked and th.text or th.dim))
-      b:Show()
-    end
-    for i = shown + 1, #chips do chips[i]:Hide() end
-  end
-
-  p:EnableMouseWheel(true)
-  p:SetScript("OnMouseWheel", function(_, delta)
-    offset = offset - delta
-    Fill()
-  end)
-  OnRefresh(Fill)
+  Toggle(body, y, "Minimize the window", function() return cfg.instMinimize end,
+    function(v) Changed("instMinimize", v) end)
+  y = y + 22
+  Toggle(body, y, "Open the top drawer", function() return cfg.instDrawer end,
+    function(v) Changed("instDrawer", v) end,
+    "Rolls out the top drawer with the chat picked below, even if you don't use it elsewhere.")
+  y = y + 24
+  FeedChips(p, body, y, "instFeeds", function() return cfg.instMode and cfg.instDrawer end,
+    function() return "Show in the drawer" end)
 end
 
 -- Show / hide and reorder the channel list.

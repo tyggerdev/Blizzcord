@@ -11,7 +11,8 @@ local format, floor, max, min = string.format, math.floor, math.max, math.min
 local H = ns.Hex2RGB
 
 local W = { railOpen = true, railW = 142, railOffset = 0, active = nil, idle = false,
-            alphaCur = 1, alphaTarget = 1, toasts = {}, rules = {}, lastRec = nil, selected = {}, merged = false }
+            alphaCur = 1, alphaTarget = 1, toasts = {}, rules = {}, lastRec = nil, selected = {}, merged = false,
+            minimized = false }
 ns.W = W
 
 local DEFAULT_FONT = "Fonts\\ARIALN.TTF"
@@ -1283,14 +1284,17 @@ local function AnimateSlide(dt)
   SlideTo(s.from + (s.to - s.from) * p)
 end
 
-function ns.SetMinimized(on, user)
+-- `user`: your own click, which is remembered. `slide`: animate without remembering
+-- (instance mode). Otherwise the window just takes its new size.
+function ns.SetMinimized(on, user, slide)
   W.minimized = on
-  if user then ns.Set("minimized", on) end
+  -- while instance mode has the window, your clicks don't replace your usual choice
+  if user and not (W.inst and W.inst.minimized ~= nil) then ns.Set("minimized", on) end
   W.btnMin.fs:SetText(on and "+" or "_")
   W.jump:Hide()
   local from, to = W.win:GetHeight(), RestHeight()
-  -- your own click slides; logging in or resetting the window just sets the size
-  if not (user and from ~= to and W.win:IsVisible()) then return EndSlide() end
+  -- logging in or resetting the window just sets the size
+  if not ((user or slide) and from ~= to and W.win:IsVisible()) then return EndSlide() end
   W.slide = { from = from, to = to, t = 0 }
   SlideTo(from)
   ns.ApplyLock()
@@ -2210,9 +2214,10 @@ end
 
 local function Tick(self, dt)
   AnimateAlpha(dt)
-  AnimateSlide(dt)
+  local step = min(dt, 0.1)          -- a stutter (just after zoning) mustn't skip a slide
+  AnimateSlide(step)
   AnimateDrawer(dt)
-  if ns.TopDrawerTick then ns.Safe(ns.TopDrawerTick, dt) end
+  if ns.TopDrawerTick then ns.Safe(ns.TopDrawerTick, step) end
   if #W.toasts > 0 then ToastTick() end
   ns.Safe(PlaceRules)
   W.acc = (W.acc or 0) + dt

@@ -5,13 +5,13 @@
 local ADDON, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.1.1"
+ns.VERSION = "1.2.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
   theme        = "dark",      -- a key of ns.THEMES (Themes.lua)
-  layout       = "grouped",   -- grouped | line
-  separator    = "none",      -- between speakers: none | line | gap | name | bar
+  layout       = "line",      -- grouped | line (new users; see ns.KeepOldLook)
+  separator    = "gap",       -- between speakers: none | line | gap | name | bar
   rail         = true,        -- channel list expanded
   members      = false,       -- member panel shown
   topDrawer    = false,       -- the drawer that rolls up from the title bar (Settings > Window)
@@ -19,7 +19,12 @@ ns.DEFAULTS = {
   topHeight    = 140,         -- ... how tall, as you dragged it
   topFeeds     = { loot = true, system = true },   -- ... what it shows ("whispers" = all of them)
   minimized    = false,
-  fade         = false,       -- fade the window chrome when idle (off by default)
+  instMode     = false,       -- Settings > Instance: change the window while inside, restore on leaving
+  instKinds    = { party = true, raid = true },    -- ... where: party (dungeons) | raid | pvp
+  instMinimize = true,        -- ... minimize the window
+  instDrawer   = true,        -- ... open the top drawer, showing its own feeds:
+  instFeeds    = { party = true, raid = true, instance = true, whispers = true },
+  fade         = false,      -- fade the window chrome when idle (off by default)
   fadeDelay    = 5,           -- seconds without mouse / typing before idle
   idleAlpha    = 0,           -- how visible the chrome stays while idle: 0 = text only, 1 = not faded
   idleCollapse = true,        -- idle also collapses the channel list, wake expands it again
@@ -85,8 +90,21 @@ function ns.SetEntry(key, entry, value)
   ns.Set(key, t)
 end
 
+-- New users start with one-line messages and a gap between speakers. Anyone who was
+-- already using Blizzcord, and never chose a layout, keeps the one they had.
+local function KeepOldLook()
+  local used = type(BlizzcordHistory) == "table" or (type(BlizzcordDB) == "table" and next(BlizzcordDB) ~= nil)
+  if type(BlizzcordDB) ~= "table" then BlizzcordDB = {} end
+  if BlizzcordDB.startLook then return end      -- settled once, on the first load that gets here
+  BlizzcordDB.startLook = true
+  if used then
+    if BlizzcordDB.layout == nil then BlizzcordDB.layout = "grouped" end
+    if BlizzcordDB.separator == nil then BlizzcordDB.separator = "none" end
+  end
+end
+
 function ns.LoadSaved()
-  if type(BlizzcordDB) ~= "table" then return end
+  KeepOldLook()
   for k, v in pairs(BlizzcordDB) do
     local d = ns.DEFAULTS[k]
     if d ~= nil and type(v) == type(d) then cfg[k] = v end

@@ -66,6 +66,8 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Top drawer** (optional): switch it on in the Window settings, pick what it shows (loot, system,
   whispers, guild, any channel), and roll it up from the title bar to watch those beside your chat. It
   stays open when the window is minimized, and what you see there counts as read.
+- **Instance mode** (optional): inside dungeons, raids or battlegrounds the window can minimize and the
+  top drawer roll out with its own choice of chat. Your usual setup comes back when you leave.
 
 ## Install
 
@@ -82,6 +84,7 @@ The version folder is `_forever_` or `_retail_`. The same zip works in both.
 |---------|------|
 | `/bc settings` | open the settings |
 | `/bc test` | add sample chat to try the layout (not saved) |
+| `/bc test enter` / `leave` | try instance mode without going anywhere |
 | `/bc copy` | open the current view as text |
 | `/bc reset` | restore the window's size and position |
 | `/bc stock on` / `off` | show or hide Blizzard's chat |

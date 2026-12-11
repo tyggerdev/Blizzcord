@@ -4,6 +4,7 @@
 -- open counts as read; the channel list is otherwise left as it is.
 -- It stays on the title bar when the window is minimized, at the same height.
 -- (It opens downward instead when the window sits too close to the top of the screen.)
+-- Instance mode (D.inst) puts it up with its own feeds without touching the saved settings.
 
 local _, ns = ...
 local cfg = ns.cfg
@@ -19,6 +20,12 @@ local KEEP = 200                  -- messages shown
 local D = { cur = 0, open = false }
 ns.top = D
 
+-- Is there a drawer just now, and what does it show? (D.closing: instance mode is
+-- rolling away a drawer you don't otherwise use.)
+local function On() return D.inst or D.closing or cfg.topDrawer end
+local function Feeds() return (D.inst or D.closing) and cfg.instFeeds or cfg.topFeeds end
+local function Where() return D.inst and "Settings > Instance." or "Settings > Window." end
+
 -- ---------------------------------------------------------------------------
 -- What can be shown
 -- ---------------------------------------------------------------------------
@@ -30,7 +37,8 @@ local FIXED = {
 }
 
 -- The fixed ones, then your chat channels: { { key =, label = }, ... }
-function ns.TopDrawerChoices()
+-- `feeds` is the set of picks the list is for.
+function ns.TopDrawerChoices(feeds)
   local list, have = {}, {}
   local function add(key, label)
     if have[key] then return end
@@ -41,7 +49,7 @@ function ns.TopDrawerChoices()
   for _, c in ipairs(ns.GroupList("Channels", true)) do add(c.key, c.label) end
   -- a picked channel you aren't in right now stays listed, so it can be switched off
   local away = {}
-  for key in pairs(cfg.topFeeds) do
+  for key in pairs(feeds or Feeds()) do
     if not have[key] and key:find("^ch:") then away[#away + 1] = key end
   end
   table.sort(away)
@@ -56,7 +64,7 @@ local function Watched(conv)
   local key = conv.key
   if key == "hidden" then return false end
   if key == "whisperx" or key:find("^w:") then key = "whispers" end
-  return cfg.topFeeds[key] == true
+  return Feeds()[key] == true
 end
 
 local function WatchedConvs()
@@ -94,7 +102,7 @@ end
 local function Heading()
   local names = {}
   for _, choice in ipairs(ns.TopDrawerChoices()) do
-    if cfg.topFeeds[choice.key] then names[#names + 1] = choice.label end
+    if Feeds()[choice.key] then names[#names + 1] = choice.label end
   end
   if #names == 0 then return "TOP DRAWER" end
   local text = table.concat(names, ", ", 1, min(3, #names))
@@ -104,7 +112,7 @@ end
 
 -- Rolled out and showing messages right now.
 local function Reading()
-  return cfg.topDrawer and D.open and D.smf:IsShown()
+  return On() and D.open and D.smf:IsShown()
 end
 
 -- Is this conversation on screen in the drawer?
@@ -134,7 +142,7 @@ end
 
 function ns.RenderTopDrawer()
   local smf = D.smf
-  if not (smf and cfg.topDrawer) then return end
+  if not (smf and On()) then return end
   Tint()
   local scroll = smf:GetScrollOffset()
   local list = WatchedConvs()
@@ -153,14 +161,14 @@ function ns.RenderTopDrawer()
   smf:ScrollToBottom()
   smf:SetScrollOffset(scroll or 0)
   D.title:SetText(Heading())
-  D.empty:SetText(next(cfg.topFeeds) and "Nothing here yet." or "Choose what shows here in Settings > Window.")
+  D.empty:SetText(next(Feeds()) and "Nothing here yet." or ("Choose what shows here in " .. Where()))
   D.empty:SetShown(#all == 0)
   MarkRead()                       -- a feed just added, or one that just appeared
 end
 
 -- A message arrived somewhere.
 function ns.TopDrawerRecord(conv, rec)
-  if not (D.smf and cfg.topDrawer and Watched(conv)) then return end
+  if not (D.smf and On() and Watched(conv)) then return end
   -- an older line, or a conversation not shown yet: redraw so the order stays right
   if rec.old or Signature(WatchedConvs()) ~= D.sig then
     D.dirty = true
@@ -201,7 +209,7 @@ end
 function ns.PlaceTopDrawer()
   local panel, tab, handle, win = D.panel, D.tab, D.handle, W.win
   if not panel then return end
-  local on = cfg.topDrawer
+  local on = On() and true or false
   local cur = on and D.cur or 0
   local dir = Direction()
   D.dir = dir
@@ -223,7 +231,7 @@ function ns.PlaceTopDrawer()
   end
   panel:SetHeight(max(1, cur))
   panel:SetShown(cur > 0)
-  tab:SetShown(on)
+  tab:SetShown(on and not D.closing)
   -- the arrow points the way the drawer will go next
   local pointsUp = (dir == "UP") ~= D.open
   D.arrow:SetRotation(pointsUp and 0 or math.pi)
@@ -237,7 +245,7 @@ end
 
 -- Room taken above the window, so pop-ups can sit clear of it.
 function ns.TopDrawerInset()
-  if not (D.panel and cfg.topDrawer and D.dir == "UP") then return 0 end
+  if not (D.panel and On() and D.dir == "UP") then return 0 end
   return D.cur + TAB_H
 end
 
@@ -259,7 +267,7 @@ function ns.TopDrawerTick(dt)
     D.dirty = false
     ns.RenderTopDrawer()
   end
-  if not cfg.topDrawer then return end
+  if not On() then return end
   if D.drag then
     if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
       StopDrag()
@@ -271,6 +279,12 @@ function ns.TopDrawerTick(dt)
     return
   end
   local target = D.open and Height() or 0
+  if D.closing and D.cur == 0 then      -- rolled away: put your own drawer settings back
+    D.closing, D.open, D.saved = false, D.saved.open, nil
+    D.smf:Clear()
+    ns.PlaceTopDrawer()
+    return
+  end
   if D.cur ~= target then
     local step = dt * max(D.cur, target, MIN_H) * 6
     if D.cur < target then D.cur = min(target, D.cur + step) else D.cur = max(target, D.cur - step) end
@@ -286,7 +300,7 @@ end
 -- ---------------------------------------------------------------------------
 function ns.SetTopDrawerOpen(open, user)
   D.open = open and true or false
-  if user then ns.Set("topOpen", D.open) end
+  if user and not D.inst then ns.Set("topOpen", D.open) end
   if D.open then ns.RenderTopDrawer() end
   ns.PlaceTopDrawer()
 end
@@ -294,6 +308,12 @@ end
 -- The switch in Settings > Window. Switching it on rolls the drawer out, so you see it.
 function ns.SetTopDrawerEnabled(on)
   ns.Set("topDrawer", on and true or false)
+  if D.inst then                      -- instance mode has the drawer until you leave
+    D.saved.open = on and true or false
+    if on then ns.Set("topOpen", true) end
+    return
+  end
+  D.closing, D.saved = false, nil
   D.cur, D.drag = 0, nil
   if on then
     ns.SetTopDrawerOpen(true, true)
@@ -303,9 +323,30 @@ function ns.SetTopDrawerEnabled(on)
   end
 end
 
-function ns.SetTopDrawerChoice(key, on)
-  ns.SetEntry("topFeeds", key, on and true or nil)
+-- `which`: "topFeeds" (usual) or "instFeeds" (instance mode)
+function ns.SetTopDrawerChoice(key, on, which)
+  ns.SetEntry(which or "topFeeds", key, on and true or nil)
   ns.RenderTopDrawer()
+end
+
+-- Instance mode takes the drawer (rolled out, its own feeds), or hands it back as it was.
+-- Either way it rolls at the same speed as when you click its arrow (TopDrawerTick).
+function ns.TopDrawerInstance(on)
+  if not D.panel or (on and true or false) == (D.inst or false) then return end
+  D.drag = nil
+  if on then
+    D.saved = D.saved or { open = D.open }      -- kept if it was still rolling away
+    D.inst, D.closing, D.open = true, false, true
+  else
+    D.inst = false
+    if cfg.topDrawer then
+      D.open, D.saved = D.saved.open, nil
+    else
+      D.closing, D.open = true, false           -- roll away first, then it is gone
+    end
+  end
+  ns.RenderTopDrawer()
+  ns.PlaceTopDrawer()
 end
 
 function ns.TopDrawerMouseOver()
@@ -385,7 +426,7 @@ function ns.BuildTopDrawer()
   tab:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Top drawer")
-    GameTooltip:AddLine("Choose what shows here in Settings > Window.", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("Choose what shows here in " .. Where(), 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)
   tab:SetScript("OnLeave", function() GameTooltip:Hide() end)

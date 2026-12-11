@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+- New: instance mode, in its own Instance settings tab (off until you switch it on). Inside a dungeon,
+  raid or battleground the window can minimize and the top drawer roll out with its own choice of chat.
+  Your usual setup comes back when you leave.
+- New: "Enter instance" and "Leave instance" test buttons in Settings > Chat (also /bc test enter and
+  /bc test leave).
+- New users start with one-line messages and a gap between speakers. If you already use Blizzcord, your
+  layout stays as it is.
+
 ## 1.1.1
 - Fixed: on some screens the "Divider" and "By name" separators showed as lines of code
   ("|TInterface\Buttons\...") in chat instead of a line.
