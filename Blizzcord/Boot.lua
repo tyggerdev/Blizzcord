@@ -31,6 +31,7 @@ local function LeaveInstance()
 end
 
 local function EnterInstance()
+  ns.Wake()                      -- idle (faded, folded or minimized) ends first, so that is not what gets saved
   W.inst = { drawer = cfg.instDrawer }
   if cfg.instMinimize then
     W.inst.minimized = W.minimized
@@ -255,6 +256,9 @@ function TESTS.channels(me)
   if word then
     Fake("CHANNEL", "Syl", "HUNTER", "LFM " .. word .. ", need one more", 4, "LookingForGroup", 1, 0.75, 0.75)
   end
+  fakeID = fakeID + 1                    -- an auction notice, for the Auction house feed
+  local sold = format(_G.ERR_AUCTION_SOLD_S or "A buyer has been found for your auction of %s.", ITEM)
+  ns.Ingest(sold, 1, 1, 0, nil, "CHAT_MSG_SYSTEM", { sold, "", "", "", "", "", 0, 0, "", 0, fakeID, nil }, false)
 end
 
 function TESTS.whisper()
@@ -283,6 +287,14 @@ function TESTS.raid(me)
   fakeID = fakeID + 1                    -- a boss emote, for the Boss & warnings feed
   ns.Ingest("Onyxia takes a deep breath...", 1, 0.86, 0, nil, "CHAT_MSG_RAID_BOSS_EMOTE",
     { "", "Onyxia", "", "", "", "", 0, 0, "", 0, fakeID, nil }, false)
+  -- a roll and its winner, for the Loot rolls feed
+  local function Loot(text)
+    fakeID = fakeID + 1
+    ns.Ingest(text, 0, 0.67, 0.33, nil, "CHAT_MSG_LOOT", { text, "", "", "", "", "", 0, 0, "", 0, fakeID, nil }, false)
+  end
+  Loot(format(_G.LOOT_ROLL_NEED or "%s has selected Need for: %s", "Vexa", ITEM))
+  Loot(format(_G.LOOT_ROLL_ROLLED_NEED or "Need Roll - %d for %s by %s", 87, ITEM, "Vexa"))
+  Loot(format(_G.LOOT_ROLL_WON or "%s won: %s", "Vexa", ITEM))
 end
 
 local TEST_ORDER = { "channels", "whisper", "party", "raid" }
@@ -393,7 +405,7 @@ local function Slash(msg)
     if n and n >= 1 and n <= 120 then ns.Set("fadeDelay", n) else ns.Print("usage: /blizzcord fadedelay 5") end
   elseif cmd == "idlealpha" then
     local n = tonumber(arg)
-    if n and n >= 0 and n <= 100 then ns.SetIdleAlpha(n / 100) else ns.Print("usage: /blizzcord idlealpha 0-100   (0 = text only)") end
+    if n and n >= 0 and n <= 100 then ns.SetIdleAlpha(n / 100) else ns.Print("usage: /blizzcord idlealpha 0-100   (0 = invisible)") end
   elseif cmd == "settings" or cmd == "config" then
     ns.ToggleSettings()
   elseif cmd == "search" or cmd == "find" then
@@ -476,6 +488,9 @@ local function Slash(msg)
     ns.Set("y", ns.DEFAULTS.y)
     ns.Set("width", ns.DEFAULTS.width)
     ns.Set("height", ns.DEFAULTS.height)
+    ns.Set("scale", 1)
+    W.scaleTo = nil
+    W.win:SetScale(1)
     W.win:ClearAllPoints()
     W.win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", ns.DEFAULTS.x, ns.DEFAULTS.y)
     W.win:SetSize(ns.DEFAULTS.width, ns.DEFAULTS.height)

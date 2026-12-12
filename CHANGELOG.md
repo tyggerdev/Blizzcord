@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.4.0
+- New: an Idle tab in Settings. When idle the window can fade (the whole window, text included), fold the
+  channel list, or minimize the way instance mode does. Set it to wait anything from 2 seconds to 5
+  minutes, and choose which messages bring it back: whispers, guild chat and your name to begin with,
+  or any channel or feed. Instance mode keeps priority while you are inside.
+- New: a Quests feed (quests accepted, progress, completed or failed), also available for the activity
+  panel.
+- New: choose which feeds appear in the left list: Settings > Channels, "Show in this list".
+- New: Silver and Gold themes, glassy like Glass. Ten themes in all, picked from a drop-down or with the
+  < > arrows, and the pull-out buttons follow the theme.
+- New: the search and recent speakers panels open on the side facing the middle of the screen, so a window
+  at the right edge opens them to the left. Settings > Window > Side panels can force Right or Left.
+- Changed: the top drawer is now the activity panel and can sit above or below the window (automatic by
+  default, towards the middle of the screen).
+- Changed: Feeds and Alerts settings are grids with a heading over each column.
+- Changed: the window, input line and channel list are rounded for everyone, and the pull-out buttons and
+  the arrow that folds the channel list are redrawn to stay sharp at any resolution or window scale.
+- Changed: the channel list folds and unfolds with the same smooth slide as the other panels, and its
+  tooltips work on the narrow list too.
+- Changed: window scale changes smoothly, and the settings window stays put while you drag the slider.
+- Changed: Guild chat from other people is guild green. Tooltips inside the window appear beside it, not over
+  the chat. The title bar no longer says the same thing twice.
+- Changed: reactions and the emoticon picker open when you point at their icon.
+- Changed: the input line wraps and grows upward as you type, with the cursor lined up with the channel.
+- Changed: Keep quiet now holds alerts and shows the ones you did not see afterwards.
+- Changed: drop-down menus are solid, chat font names show in their own font, "Say" moved to Social.
 ## 1.3.0
 - New: search your saved history from the magnifier tab beside the window, or with /bc search. Every word
   has to match, you can look in all chats or only the one you are reading, and clicking a date shows the

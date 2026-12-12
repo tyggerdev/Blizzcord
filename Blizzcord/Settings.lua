@@ -14,7 +14,7 @@ local INNER_W = PANEL_W - 24
 local TOP = 54                -- title bar + tab bar
 
 local TABS = {
-  { "look", "Look" }, { "chat", "Chat" }, { "window", "Window" }, { "channels", "Channels" }, { "feeds", "Feeds" },
+  { "look", "Look" }, { "chat", "Chat" }, { "window", "Window" }, { "idle", "Idle" }, { "channels", "Channels" }, { "feeds", "Feeds" },
   { "alerts", "Alerts" }, { "instance", "Instance" },
 }
 
@@ -58,45 +58,6 @@ local function Hint(parent, text, y)
   fs:SetWidth(INNER_W)
   fs:SetText(text)
   return fs
-end
-
--- options = { {label, value}, ... }
-local function Segment(parent, y, options, getter, setter, x, width)
-  x, width = x or 12, width or INNER_W
-  local n = #options
-  local gap = 2
-  local w = (width - gap * (n - 1)) / n
-  local buttons = {}
-  for i, opt in ipairs(options) do
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(w, 19)
-    b:SetPoint("TOPLEFT", x + (i - 1) * (w + gap), -y)
-    b.bg = b:CreateTexture(nil, "BACKGROUND")
-    b.bg:SetAllPoints()
-    b.fs = FS(b, 11, "dim", "")
-    b.fs:SetPoint("CENTER")
-    b.fs:SetJustifyH("CENTER")
-    b.fs:SetText(opt[1])
-    b:SetScript("OnClick", function()
-      setter(opt[2])
-      Refresh()
-    end)
-    buttons[i] = b
-  end
-  OnRefresh(function()
-    local th = ns.Theme()
-    local cur = getter()
-    for i, opt in ipairs(options) do
-      local b = buttons[i]
-      if cur == opt[2] then
-        b.bg:SetColorTexture(unpack(th.activebg))
-        b.fs:SetTextColor(H(th.text))
-      else
-        b.bg:SetColorTexture(unpack(th.inbg))
-        b.fs:SetTextColor(H(th.dim))
-      end
-    end
-  end)
 end
 
 -- A row of push buttons: options = { {label, value}, ... }, onClick(value)
@@ -157,38 +118,252 @@ local function Toggle(parent, y, text, getter, setter, tip)
   OnRefresh(function() sw:Set(getter() and true or false) end)
 end
 
--- "<  value  >" for long lists (fonts)
-local function Selector(parent, y, text, listFn, getter, setter)
-  local lab = FS(parent, 12, "text", "")
-  lab:SetPoint("TOPLEFT", 12, -(y + 4))
-  lab:SetText(text)
-  local value
-  local function step(d)
-    local list = listFn()
-    local at = 1
-    for i, item in ipairs(list) do
-      if item[1] == getter() then at = i end
-    end
-    at = (at - 1 + d) % #list + 1
-    setter(list[at][1])
-    Refresh()
-  end
-  local next_ = ns.MiniButton(parent, ">", 20, 19, function() step(1) end)
-  next_:SetPoint("TOPRIGHT", -12, -y)
-  value = FS(parent, 11, "text", "")
-  value:SetPoint("RIGHT", next_, "LEFT", -2, 0)
-  value:SetWidth(130)
-  value:SetHeight(14)
-  value:SetWordWrap(false)
-  value:SetJustifyH("CENTER")
-  local prev = ns.MiniButton(parent, "<", 20, 19, function() step(-1) end)
-  prev:SetPoint("RIGHT", value, "LEFT", -2, 0)
-  OnRefresh(function() value:SetText(getter()) end)
+-- ---------------------------------------------------------------------------
+-- Dropdowns. One list is shared by all of them: it opens under the button that was
+-- clicked, scrolls with the wheel when it is long, and closes on a click anywhere else.
+-- Items are { label, value }.
+-- ---------------------------------------------------------------------------
+local MENU_ROW, MENU_MAX = 18, 10
+
+local function CloseMenu()
+  local m = S.menu
+  if not (m and m:IsShown()) then return end
+  m:Hide()
+  m.catcher:Hide()
+  local owner = m.owner
+  m.owner = nil
+  if owner and owner.opts.onLeave then owner.opts.onLeave() end
 end
 
+-- Writes a font's name in that font. Some fonts have no letters (symbols, pictures, other
+-- alphabets) and would show nothing, so those are written in the normal font instead.
+local function ShowInFont(fs, text, path)
+  local ok = path and fs:SetFont(path, 11, "")
+  fs:SetText(text)
+  if not ok or (fs:GetStringWidth() or 0) < 3 then
+    fs:SetFont(ns.FontPath(), 11, "")
+    fs:SetText(text)
+  end
+end
+
+local function FontOf(name)
+  for _, f in ipairs(ns.FontList()) do
+    if f[1] == name then return f[2] end
+  end
+end
+
+local function MenuFill(m)
+  local th = ns.Theme()
+  local items, owner = m.items, m.owner
+  local cur = owner.getter()
+  m.bg:SetColorTexture(H(th.win))
+  m.bg:SetAlpha(1)
+  for _, t in ipairs(m.edges) do t:SetColorTexture(unpack(th.border)) end
+  for i = 1, m.shown do
+    local r = m.rows[i]
+    local item = items[m.offset + i]
+    r.value = item[2]
+    -- a list of fonts shows each name in its own font
+    ShowInFont(r.fs, item[1], (owner.opts.fonts and FontOf(item[2])) or ns.FontPath())
+    r.picked = item[2] == cur
+    r.fs:SetTextColor(H(r.picked and th.text or th.dim))
+    r.bg:SetColorTexture(unpack(th.activebg))
+    r.bg:SetShown(r.picked)
+    if owner.opts.dot then
+      r.dot:SetVertexColor(H(owner.opts.dot(item[2])))
+      r.dot:Show()
+      r.fs:SetPoint("LEFT", 17, 0)
+    else
+      r.dot:Hide()
+      r.fs:SetPoint("LEFT", 6, 0)
+    end
+  end
+end
+
+local function BuildMenu()
+  if S.menu then return S.menu end
+  local catcher = CreateFrame("Button", nil, UIParent)
+  catcher:SetAllPoints(UIParent)
+  catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+  catcher:SetScript("OnClick", CloseMenu)
+  catcher:Hide()
+  local m = CreateFrame("Frame", "BlizzcordMenu", UIParent)
+  S.menu = m
+  m.catcher, m.rows = catcher, {}
+  m:SetFrameStrata("FULLSCREEN_DIALOG")
+  m:SetFrameLevel(catcher:GetFrameLevel() + 5)
+  m:SetClampedToScreen(true)
+  m:EnableMouse(true)
+  m:EnableMouseWheel(true)
+  m:Hide()
+  -- fully solid, so what is behind it never shows through the choices (coloured each time it
+  -- opens, in MenuFill)
+  local bg = m:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  m.bg, m.edges = bg, {}
+  local function edge(p1, p2, horiz)
+    local t = m:CreateTexture(nil, "BORDER")
+    t:SetPoint(p1)
+    t:SetPoint(p2)
+    if horiz then t:SetHeight(1) else t:SetWidth(1) end
+    m.edges[#m.edges + 1] = t
+  end
+  edge("TOPLEFT", "TOPRIGHT", true)
+  edge("BOTTOMLEFT", "BOTTOMRIGHT", true)
+  edge("TOPLEFT", "BOTTOMLEFT", false)
+  edge("TOPRIGHT", "BOTTOMRIGHT", false)
+  m:SetScript("OnMouseWheel", function(self, delta)
+    if not self.owner then return end
+    self.offset = max(0, min(self.offset - delta, #self.items - self.shown))
+    MenuFill(self)
+  end)
+  for i = 1, MENU_MAX do
+    local r = CreateFrame("Button", nil, m)
+    r:SetHeight(MENU_ROW)
+    r:SetPoint("TOPLEFT", 1, -(1 + (i - 1) * MENU_ROW))
+    r:SetPoint("TOPRIGHT", -1, -(1 + (i - 1) * MENU_ROW))
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    r.hover = r:CreateTexture(nil, "HIGHLIGHT")
+    r.hover:SetAllPoints()
+    r.hover:SetColorTexture(1, 1, 1, 0.08)
+    r.dot = r:CreateTexture(nil, "ARTWORK")
+    r.dot:SetTexture(MEDIA .. "dot.tga")
+    r.dot:SetSize(8, 8)
+    r.dot:SetPoint("LEFT", 5, 0)
+    r.fs = FS(r, 11, "dim", "")
+    r.fs.keepFont = true
+    r.fs:SetPoint("LEFT", 6, 0)
+    r.fs:SetPoint("RIGHT", -4, 0)
+    r.fs:SetHeight(14)
+    r.fs:SetWordWrap(false)
+    r:SetScript("OnClick", function(self)
+      local owner = m.owner
+      if not owner then return end
+      CloseMenu()
+      owner.setter(self.value)
+      Refresh()
+    end)
+    r:SetScript("OnEnter", function(self)
+      if m.owner and m.owner.opts.onEnter then m.owner.opts.onEnter(self.value, self) end
+    end)
+    r:SetScript("OnLeave", function()
+      if m.owner and m.owner.opts.onLeave then m.owner.opts.onLeave() end
+    end)
+    m.rows[i] = r
+  end
+  m:SetScript("OnHide", function() catcher:Hide() end)
+  return m
+end
+
+local function OpenMenu(owner)
+  local m = BuildMenu()
+  if m:IsShown() then CloseMenu() end
+  local items = owner.items()
+  if #items == 0 then return end
+  m.owner, m.items = owner, items
+  m.shown = min(#items, MENU_MAX)
+  local cur = owner.getter()
+  local at = 1
+  for i, item in ipairs(items) do if item[2] == cur then at = i end end
+  m.offset = max(0, min(at - 1 - floor(m.shown / 2), #items - m.shown))
+  for i, r in ipairs(m.rows) do r:SetShown(i <= m.shown) end
+  local height = m.shown * MENU_ROW + 2
+  m:SetSize(max(owner:GetWidth(), 110), height)
+  m:ClearAllPoints()
+  local low = owner:GetBottom()
+  if low and low - height < 0 then
+    m:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", 0, 1)
+  else
+    m:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -1)
+  end
+  MenuFill(m)
+  m.catcher:Show()
+  m:Show()
+end
+
+-- A button showing the current choice; clicking it opens the list. `list` is a table or a
+-- function giving one. opts: dot(value) -> hex colour for a dot in front of each item;
+-- onEnter(value, row) / onLeave() as the pointer moves over the list (the theme preview).
+local function Dropdown(parent, x, y, width, list, getter, setter, opts)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(width, 19)
+  b:SetPoint("TOPLEFT", x, -y)
+  b.opts, b.getter, b.setter = opts or {}, getter, setter
+  b.items = function() return type(list) == "function" and list() or list end
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  b.hover = b:CreateTexture(nil, "HIGHLIGHT")
+  b.hover:SetAllPoints()
+  b.hover:SetColorTexture(1, 1, 1, 0.06)
+  b.fs = FS(b, 11, "text", "")
+  b.fs.keepFont = true
+  b.fs:SetPoint("LEFT", 6, 0)
+  b.fs:SetPoint("RIGHT", -18, 0)
+  b.fs:SetHeight(14)
+  b.fs:SetWordWrap(false)
+  b.arrow = b:CreateTexture(nil, "ARTWORK")
+  b.arrow:SetTexture(MEDIA .. "chevron.tga")
+  b.arrow:SetSize(9, 9)
+  b.arrow:SetPoint("RIGHT", -5, 0)
+  b.arrow:SetRotation(math.pi)                    -- pointing down
+  b:SetScript("OnClick", function(self)
+    if S.menu and S.menu:IsShown() and S.menu.owner == self then CloseMenu() else OpenMenu(self) end
+  end)
+  OnRefresh(function()
+    local th = ns.Theme()
+    b.bg:SetColorTexture(unpack(th.inbg))
+    b.arrow:SetVertexColor(H(th.dim))
+    local cur, shown = getter(), nil
+    for _, item in ipairs(b.items()) do
+      if item[2] == cur then shown = item[1] end
+    end
+    ShowInFont(b.fs, shown or tostring(cur), (b.opts.fonts and FontOf(cur)) or ns.FontPath())
+  end)
+  return b
+end
+
+-- A setting on one line: its name at the left, its dropdown at the right. `arrows` adds
+-- < > beside the dropdown to step through the list without opening it (long lists).
+-- opts: arrows, tip, dot, onEnter, onLeave
+local CHOICE_W = 150
+
+local function Choice(parent, y, text, list, getter, setter, opts)
+  opts = opts or {}
+  local lab = CreateFrame("Frame", nil, parent)
+  lab:SetPoint("TOPLEFT", 12, -y)
+  lab:SetSize(INNER_W - CHOICE_W - 6, 19)
+  local fs = FS(lab, 12, "text", "")
+  fs:SetPoint("LEFT")
+  fs:SetText(text)
+  if opts.tip then
+    lab:EnableMouse(true)
+    Tooltip(lab, text, opts.tip)
+  end
+  local x0 = PANEL_W - 12 - CHOICE_W
+  local function items() return type(list) == "function" and list() or list end
+  local function step(d)
+    local all, at = items(), 1
+    for i, item in ipairs(all) do if item[2] == getter() then at = i end end
+    if #all == 0 then return end
+    setter(all[(at - 1 + d) % #all + 1][2])
+    Refresh()
+  end
+  if opts.arrows then
+    local prev = ns.MiniButton(parent, "<", 20, 19, function() step(-1) end)
+    prev:SetPoint("TOPLEFT", x0, -y)
+    local dd = Dropdown(parent, x0 + 22, y, CHOICE_W - 44, list, getter, setter, opts)
+    local nxt = ns.MiniButton(parent, ">", 20, 19, function() step(1) end)
+    nxt:SetPoint("TOPLEFT", x0 + CHOICE_W - 20, -y)
+    return dd
+  end
+  return Dropdown(parent, x0, y, CHOICE_W, list, getter, setter, opts)
+end
 -- fmt(value) -> text shown at the right of the label
-local function Slider(parent, y, text, lo, hi, step, getter, setter, fmt, onRelease)
-  Label(parent, text, y)
+local function Slider(parent, y, text, lo, hi, step, getter, setter, fmt, onRelease, onPress)
+  local lab = FS(parent, 12, "text", "")
+  lab:SetPoint("TOPLEFT", 12, -y)
+  lab:SetText(text)
   local val = FS(parent, 11, "text", "")
   val:SetPoint("TOPRIGHT", -12, -y)
   val:SetJustifyH("RIGHT")
@@ -215,6 +390,9 @@ local function Slider(parent, y, text, lo, hi, step, getter, setter, fmt, onRele
     if updating then return end
     setter(value)
   end)
+  if onPress then
+    s:SetScript("OnMouseDown", function() onPress() end)
+  end
   if onRelease then
     s:SetScript("OnMouseUp", function() onRelease() end)
   end
@@ -227,6 +405,7 @@ local function Slider(parent, y, text, lo, hi, step, getter, setter, fmt, onRele
     val:SetText(fmt(v))
     updating = false
   end)
+  return s, val, lab
 end
 
 local function Redraw()
@@ -388,70 +567,45 @@ local function ShowPreview(f, key, near)
   f:Show()
 end
 
--- The themes, four to a row, each with a dot of its accent colour. Returns the height used.
-local function ThemePicker(parent, y)
-  local cols, gap, rowH = 4, 2, 21
-  local w = (INNER_W - gap * (cols - 1)) / cols
-  local preview = NewPreview(parent)
-  for i, key in ipairs(ns.THEME_ORDER) do
-    local theme = ns.THEMES[key]
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(w, 19)
-    b:SetPoint("TOPLEFT", 12 + ((i - 1) % cols) * (w + gap), -(y + floor((i - 1) / cols) * rowH))
-    b.bg = b:CreateTexture(nil, "BACKGROUND")
-    b.bg:SetAllPoints()
-    b.dot = b:CreateTexture(nil, "ARTWORK")
-    b.dot:SetTexture(MEDIA .. "dot.tga")
-    b.dot:SetSize(8, 8)
-    b.dot:SetPoint("LEFT", 5, 0)
-    b.dot:SetVertexColor(H(theme.accent))
-    b.fs = FS(b, 11, "dim", "")
-    b.fs:SetPoint("LEFT", 17, 0)
-    b.fs:SetWidth(w - 19)
-    b.fs:SetHeight(14)
-    b.fs:SetWordWrap(false)
-    b.fs:SetText(theme.label)
-    b.theme = key
-    b:SetScript("OnClick", function()
-      ns.Set("theme", key)
-      ns.ApplyTheme()
-      Refresh()
-      if preview:IsShown() then preview:Paint(key) end
-    end)
-    b:SetScript("OnEnter", function(self) ShowPreview(preview, key, self) end)
-    b:SetScript("OnLeave", function() preview:Hide() end)
-    OnRefresh(function()
-      local th = ns.Theme()
-      local on = cfg.theme == key
-      b.bg:SetColorTexture(unpack(on and th.activebg or th.inbg))
-      b.fs:SetTextColor(H(on and th.text or th.dim))
-    end)
-  end
-  return math.ceil(#ns.THEME_ORDER / cols) * rowH
-end
-
 -- ---------------------------------------------------------------------------
--- Pages
+-- Pages. A setting with a few named choices is a dropdown; a plain on / off keeps its switch.
 -- ---------------------------------------------------------------------------
 local PAGES = {}
+local ROW = 27                       -- one dropdown row
+
+local function NamedList(list)       -- { name, path } -> { name, name }
+  return function()
+    local out = {}
+    for i, item in ipairs(list()) do out[i] = { item[1], item[1] } end
+    return out
+  end
+end
 
 function PAGES.look(p)
   local y = 6
-  Label(p, "Theme  (point at one to preview it)", y)
-  y = y + 15 + ThemePicker(p, y + 15) + 8
-
-  Label(p, "Class icon style", y)
-  Segment(p, y + 15, { { "Theme", "auto" }, { "Modern", "modern" }, { "Midnight", "midnight" } },
+  local preview = NewPreview(p)
+  local themes = {}
+  for _, key in ipairs(ns.THEME_ORDER) do themes[#themes + 1] = { ns.THEMES[key].label, key } end
+  Choice(p, y, "Theme", themes, function() return cfg.theme end, function(v)
+    ns.Set("theme", v)
+    ns.ApplyTheme()
+  end, {
+    arrows = true,
+    dot = function(key) return ns.THEMES[key].accent end,
+    onEnter = function(key, row) ShowPreview(preview, key, row) end,       -- point at one to preview it
+    onLeave = function() preview:Hide() end,
+  })
+  y = y + ROW
+  Choice(p, y, "Class icons", { { "Theme", "auto" }, { "Modern", "modern" }, { "Midnight", "midnight" } },
     function() return cfg.iconStyle end,
     function(v) ns.Set("iconStyle", v); ns.ApplyTheme() end)
-  y = y + 48
-
-  Selector(p, y, "Chat font", ns.FontList, function() return cfg.font end, function(v)
+  y = y + ROW
+  Choice(p, y, "Chat font", NamedList(ns.FontList), function() return cfg.font end, function(v)
     ns.Set("font", v)
     ns.ApplyFont()
     Redraw()
-  end)
-  y = y + 32
+  end, { arrows = true, fonts = true })
+  y = y + ROW + 10
 
   Slider(p, y, "Text size", 10, 20, 1,
     function() return cfg.fontSize end,
@@ -463,12 +617,8 @@ function PAGES.look(p)
     function() ns.RenderAll() end)
   y = y + 42
 
-  Toggle(p, y, "Use the theme's background opacity", function() return cfg.bgAlpha < 0 end, function(v)
-    ns.Set("bgAlpha", v and -1 or ns.Theme().bga)
-    ns.ApplyColors()
-  end)
-  y = y + 26
-  Slider(p, y, "Background opacity", 0, 100, 5,
+  -- opacity: the theme's own, until you move the slider; "Theme's" puts it back
+  local _, val, lab = Slider(p, y, "Background opacity", 0, 100, 5,
     function() return floor((cfg.bgAlpha >= 0 and cfg.bgAlpha or ns.Theme().bga) * 100 + 0.5) end,
     function(v)
       ns.Set("bgAlpha", v / 100)
@@ -476,34 +626,55 @@ function PAGES.look(p)
       Refresh()
     end,
     function(v) return floor(v + 0.5) .. "%" end)
+  local reset = ns.MiniButton(p, "Theme's", 46, 16, function()
+    ns.Set("bgAlpha", -1)
+    ns.ApplyColors()
+    Refresh()
+  end, "Use the theme's own opacity")
+  reset:SetPoint("TOPRIGHT", -50, -(y - 2))
+  OnRefresh(function()
+    local custom = cfg.bgAlpha >= 0
+    reset:SetShown(custom)
+    lab:SetText(custom and "Background opacity" or "Background opacity  (theme's own)")
+  end)
 end
 
 function PAGES.chat(p)
   local y = 6
-  Label(p, "Message layout", y)
-  Segment(p, y + 15, { { "Grouped", "grouped" }, { "One line", "line" } },
+  Choice(p, y, "Message layout", { { "Grouped", "grouped" }, { "One line", "line" } },
     function() return cfg.layout end,
     function(v) ns.Set("layout", v); ns.RenderAll() end)
-  y = y + 46
-
-  Label(p, "Separate speakers with", y)
-  Segment(p, y + 15, { { "Off", "none" }, { "Divider", "line" }, { "Gap", "gap" }, { "By name", "name" }, { "Side bar", "bar" } },
+  y = y + ROW
+  Choice(p, y, "Separate speakers",
+    { { "Not at all", "none" }, { "Divider line", "line" }, { "Gap", "gap" }, { "By name", "name" }, { "Side bar", "bar" } },
     function() return cfg.separator end,
     function(v) ns.Set("separator", v); ns.RenderAll() end)
-  y = y + 50
-
-  Toggle(p, y, "Show class icon", function() return cfg.showIcon end,
-    function(v) ns.Set("showIcon", v); Redraw() end)
-  y = y + 22
-  Toggle(p, y, "Show level", function() return cfg.showLevel end,
-    function(v) ns.Set("showLevel", v); Redraw() end)
-  y = y + 22
+  y = y + ROW
+  -- the class icon and the level are two settings; one list covers the four ways to have them
+  local NAMES = {
+    { "Icon and level", "both" }, { "Icon only", "icon" }, { "Level only", "level" }, { "Name only", "none" },
+  }
+  Choice(p, y, "Names show", NAMES,
+    function()
+      if cfg.showIcon and cfg.showLevel then return "both" end
+      if cfg.showIcon then return "icon" end
+      return cfg.showLevel and "level" or "none"
+    end,
+    function(v)
+      ns.Set("showIcon", v == "both" or v == "icon")
+      ns.Set("showLevel", v == "both" or v == "level")
+      Redraw()
+    end)
+  y = y + ROW
   if ns.IS_FOREVER then
-    Toggle(p, y, "First names only in the left pane", function() return cfg.firstNames end,
-      function(v) ns.Set("firstNames", v); ns.RefreshRail() end,
-      "Lists whispers by first name. Off shows both names. The chat always shows both.")
-    y = y + 22
+    Choice(p, y, "Whispers listed by", { { "First name", "first" }, { "Both names", "full" } },
+      function() return cfg.firstNames and "first" or "full" end,
+      function(v) ns.Set("firstNames", v == "first"); ns.RefreshRail() end,
+      { tip = "How whispers are named in the left pane. The chat always shows both names." })
+    y = y + ROW
   end
+  y = y + 6
+
   Toggle(p, y, "Up arrow recalls entries", function() return cfg.recall end,
     function(v) ns.SetRecall(v) end,
     "Up and Down in the input line step through your messages and / commands (use Alt+Up for /cast, /target and other protected commands). While typing, the arrow keys then work on the text instead of moving your character.")
@@ -512,19 +683,23 @@ function PAGES.chat(p)
     function(v) ns.Set("reactions", v); ns.RenderAll() end,
     "Hover a message to react to it. Only people using Blizzcord see reactions, and nothing is posted in chat. Works in guild, group, whispers and custom channels, not in Say or the public channels.")
   y = y + 22
-  Hint(p, "Time follows the game's chat timestamp and clock settings.", y)
-  y = y + 24
+  Toggle(p, y, "Show emotes as emoticons", function() return cfg.facePics ~= false end,
+    function(v) ns.Set("facePics", v and true or false); ns.RenderAll() end,
+    "Typed emoticons like :) and <3 appear as little pictures in chat. What is sent is still the text, so people without Blizzcord see it as usual.")
+  y = y + 22
+  Toggle(p, y, "Clear saved chat on logout", function() return cfg.clearOnLogout end,
+    function(v) ns.Set("clearOnLogout", v and true or false) end,
+    "Erases this character's saved chat, including what search can find, each time you log out. Off by default. /reload never erases it.")
+  y = y + 28
 
   -- sample chat and a pretend instance (the same as /blizzcord test <kind>)
   local function Test(kind) ns.Safe(ns.RunTest, kind) end
-  Label(p, "Test", y)
+  Label(p, "Test  (samples aren't saved; don't reply to them)", y)
   Buttons(p, y + 15, {
     { "Whisper", "whisper" }, { "Party", "party" }, { "Raid", "raid" }, { "All chat", "" },
   }, Test)
   Buttons(p, y + 39, { { "Enter instance", "enter" }, { "Leave instance", "leave" } }, Test)
-  Hint(p, "Samples aren't saved. Don't send messages from a test row.", y + 64)
 end
-
 local function Divider(parent, y)
   local line = parent:CreateTexture(nil, "BORDER")
   line:SetPoint("TOPLEFT", 12, -y)
@@ -563,6 +738,86 @@ local function PaintChip(b, label, picked)
   b.fs:SetTextColor(H(picked and th.text or th.dim))
 end
 
+-- A grid of radio buttons: a row for each thing, a column for each choice. A radio button sits
+-- only where that choice is possible for that row.
+local GRID_LABEL, GRID_ROW, GRID_HEAD = 100, 19, 15
+local FEED_COLS = {
+  { head = "Own tab" }, { head = "Loot", value = "loot" }, { head = "System", value = "system" },
+  { head = "Hide", value = "hidden", tip = "Hide these. They are still saved." },
+}
+
+-- returns the height it takes
+local function RadioGrid(parent, y, cols, rules, getter, setter)
+  local cw = (INNER_W - GRID_LABEL) / #cols
+  local x0 = 12 + GRID_LABEL
+  local height = GRID_HEAD + #rules * GRID_ROW
+
+  local back = parent:CreateTexture(nil, "BACKGROUND")
+  back:SetPoint("TOPLEFT", x0, -y)
+  back:SetSize(cw * #cols, height)
+  RegTex(back, "inbg")
+  for i = 0, #cols do                                -- column lines, including both edges
+    local line = parent:CreateTexture(nil, "BORDER")
+    line:SetPoint("TOPLEFT", x0 + i * cw, -y)
+    line:SetSize(1, height)
+    RegTex(line, "sep")
+  end
+  for r = 0, #rules do                                    -- row lines, under the headings too
+    local line = parent:CreateTexture(nil, "BORDER")
+    line:SetPoint("TOPLEFT", x0, -(y + GRID_HEAD + r * GRID_ROW))
+    line:SetSize(cw * #cols, 1)
+    RegTex(line, "sep")
+  end
+
+  for i, col in ipairs(cols) do
+    local fs = FS(parent, 9, "faint", "")
+    fs:SetText(col.head)
+    fs:SetPoint("TOPLEFT", x0 + (i - 1) * cw, -(y + 1))
+    fs:SetSize(cw, GRID_HEAD - 1)
+    fs:SetJustifyH("CENTER")
+    fs:SetWordWrap(false)
+  end
+
+  local cells = {}
+  for r, rule in ipairs(rules) do
+    local ry = y + GRID_HEAD + (r - 1) * GRID_ROW
+    local lab = CreateFrame("Frame", nil, parent)
+    lab:SetPoint("TOPLEFT", 12, -ry)
+    lab:SetSize(GRID_LABEL - 4, GRID_ROW)
+    local fs = FS(lab, 11, "text", "")
+    fs:SetText(rule.label)
+    fs:SetPoint("LEFT")
+    fs:SetWidth(GRID_LABEL - 4)
+    fs:SetHeight(14)
+    fs:SetWordWrap(false)
+    if rule.tip then
+      lab:EnableMouse(true)
+      Tooltip(lab, rule.label, rule.tip)
+    end
+    for _, o in ipairs(rule.options) do
+      local c = 1
+      for i, col in ipairs(cols) do if col.value == o[2] then c = i end end
+      local b = CreateFrame("Button", nil, parent)
+      b:SetSize(cw, GRID_ROW)
+      b:SetPoint("TOPLEFT", x0 + (c - 1) * cw, -ry)
+      b.dot = b:CreateTexture(nil, "ARTWORK")
+      b.dot:SetSize(9, 9)
+      b.dot:SetPoint("CENTER")
+      b:SetScript("OnClick", function() setter(rule, o[2]) end)
+      Tooltip(b, o[1], cols[c].tip or ("Show these in " .. o[1] .. "."))
+      cells[#cells + 1] = { b = b, rule = rule, value = o[2] }
+    end
+  end
+  OnRefresh(function()
+    local th = ns.Theme()
+    for _, c in ipairs(cells) do
+      local picked = getter(c.rule) == c.value
+      c.b.dot:SetTexture(MEDIA .. (picked and "dot.tga" or "ring.tga"))
+      c.b.dot:SetVertexColor(H(picked and th.accent or th.faint))
+    end
+  end)
+  return height
+end
 -- What a drawer shows: a chip for each, while `shown()` is true. The panel keeps its
 -- size, so a very long list scrolls (the wheel works anywhere on the page).
 -- `which` is the setting the picks are kept in; `title()` is the line above them.
@@ -610,35 +865,85 @@ end
 
 function PAGES.window(p)
   local y = 4
+  -- The panel stays where it is while the slider is held, so the slider does not move away
+  -- under the pointer as the window grows (and set it off again).
+  Slider(p, y, "Window scale", 70, 150, 1,
+    function() return floor((cfg.scale or 1) * 100 + 0.5) end,
+    function(v) ns.Set("scale", floor(v + 0.5) / 100); ns.AnimateScale() end,
+    function(v) return floor(v + 0.5) .. "%" end,
+    function() S.Release() end,
+    function() S.Hold() end)
+  y = y + 36
   Toggle(p, y, "Lock position and size", function() return cfg.locked end,
     function(v) ns.Set("locked", v); ns.ApplyLock() end)
   y = y + 24
-  Toggle(p, y, "Fade when idle", function() return cfg.fade end, function(v) ns.Set("fade", v) end)
-  y = y + 22
-  Toggle(p, y, "Collapse channel list when idle", function() return cfg.idleCollapse end,
-    function(v) ns.Set("idleCollapse", v) end)
-  y = y + 26
+  -- for a window at the edge of the screen: which way the panels open
+  Choice(p, y, "Side panels", {
+    { "Automatic", "auto" }, { "Right", "right" }, { "Left", "left" },
+  }, function() return cfg.panelSide end, function(v)
+    ns.Set("panelSide", v)
+    ns.ApplyPanelSide()
+  end, { tip = "Which side of the window the search and recent speakers panels open on. Automatic opens them towards the middle of the screen: on the right for a window in the left half, on the left for one in the right half." })
+  y = y + ROW
+  Choice(p, y, "Activity panel", {
+    { "Off", "off" }, { "Above the window", "top" }, { "Below the window", "bottom" }, { "Automatic", "auto" },
+  }, function() return cfg.topDrawer and cfg.activityEdge or "off" end, function(v)
+    if v == "off" then
+      ns.SetTopDrawerEnabled(false)
+      return
+    end
+    ns.Set("activityEdge", v)
+    if cfg.topDrawer then ns.PlaceTopDrawer() else ns.SetTopDrawerEnabled(true) end
+  end, { tip = "A panel that rolls out above or below the window, to keep an eye on other chat. Open it with the arrow on its edge and drag the far edge to resize it. What it shows while open counts as read. Automatic opens it towards the middle of the screen: above for a window in the lower half, below for one in the upper half." })
+  y = y + ROW + 2
+  FeedChips(p, p, y, "topFeeds", function() return cfg.topDrawer end,
+    function() return (ns.W.inst and ns.W.inst.drawer) and "Show outside instances" or "Show in the activity panel" end)
+end
+-- What the window does when you stop using it, and what brings it back.
+function PAGES.idle(p)
+  local y = 4
+  Choice(p, y, "When idle", {
+    { "Stay as it is", "none" }, { "Fade", "fade" }, { "Fold the list", "fold" }, { "Fade and fold the list", "both" },
+    { "Minimize", "min" }, { "Minimize and fade", "minfade" },
+  }, function()
+    if cfg.idleMinimize then return cfg.fade and "minfade" or "min" end
+    if cfg.fade and cfg.idleCollapse then return "both" end
+    if cfg.fade then return "fade" end
+    return cfg.idleCollapse and "fold" or "none"
+  end, function(v)
+    ns.Set("fade", v == "fade" or v == "both" or v == "minfade")
+    ns.Set("idleCollapse", v == "fold" or v == "both")
+    ns.Set("idleMinimize", v == "min" or v == "minfade")
+    if not (cfg.fade or cfg.idleCollapse or cfg.idleMinimize) and ns.Wake then ns.Wake() end
+    Refresh()
+  end, { tip = "What the window does when you have not used it for a while. It comes back when the mouse is over it or you type, and for the messages picked below." })
+  y = y + ROW + 2
   Slider(p, y, "Opacity while idle", 0, 100, 5,
     function() return floor((cfg.idleAlpha or 0) * 100 + 0.5) end,
     function(v) ns.SetIdleAlpha(v / 100) end,
-    function(v) return v == 0 and "text only" or (floor(v + 0.5) .. "%") end)
+    function(v) return v == 0 and "invisible" or (floor(v + 0.5) .. "%") end)
+  y = y + 34
+  Slider(p, y, "Idle after", 1, 107, 1,
+    function()
+      local s = cfg.fadeDelay or 5
+      return s <= 60 and max(1, s - 1) or min(107, 59 + floor((s - 60) / 5 + 0.5))
+    end,
+    function(v)
+      v = floor(v + 0.5)
+      ns.Set("fadeDelay", v <= 59 and v + 1 or 60 + (v - 59) * 5)
+    end,
+    function(v)
+      v = floor(v + 0.5)
+      local s = v <= 59 and v + 1 or 60 + (v - 59) * 5
+      if s < 60 then return s .. " s" end
+      return (s % 60 == 0) and (s / 60 .. " min") or (floor(s / 60) .. " min " .. s % 60 .. " s")
+    end)
   y = y + 36
-  Slider(p, y, "Idle after", 2, 60, 1,
-    function() return cfg.fadeDelay end,
-    function(v) ns.Set("fadeDelay", floor(v + 0.5)) end,
-    function(v) return floor(v + 0.5) .. " s" end)
-  y = y + 36
-
   Divider(p, y)
-  y = y + 4
-  Toggle(p, y, "Top drawer", function() return cfg.topDrawer end,
-    function(v) ns.SetTopDrawerEnabled(v) end,
-    "A drawer that rolls up from the title bar, to keep an eye on other chat. Open it with the arrow on top of the window and drag its top edge to resize it. What it shows while open counts as read.")
-  y = y + 24
-  FeedChips(p, p, y, "topFeeds", function() return cfg.topDrawer end,
-    function() return (ns.W.inst and ns.W.inst.drawer) and "Show outside instances" or "Show in the drawer" end)
+  y = y + 6
+  FeedChips(p, p, y, "wakeFor", function() return cfg.fade or cfg.idleCollapse or cfg.idleMinimize end,
+    function() return "Messages that end idle" end)
 end
-
 -- What changes while you are inside a dungeon, raid or battleground.
 local INSTANCE_KINDS = { { "party", "Dungeons" }, { "raid", "Raids" }, { "pvp", "PvP" } }
 
@@ -678,28 +983,37 @@ function PAGES.instance(p)
   Toggle(body, y, "Minimize the window", function() return cfg.instMinimize end,
     function(v) Changed("instMinimize", v) end)
   y = y + 22
-  Toggle(body, y, "Open the top drawer", function() return cfg.instDrawer end,
+  Toggle(body, y, "Open the activity panel", function() return cfg.instDrawer end,
     function(v) Changed("instDrawer", v) end,
-    "Rolls out the top drawer with the chat picked below, even if you don't use it elsewhere.")
+    "Rolls out the activity panel with the chat picked below, even if you don't use it elsewhere.")
   y = y + 24
   FeedChips(p, body, y, "instFeeds", function() return cfg.instMode and cfg.instDrawer end,
-    function() return "Show in the drawer" end)
+    function() return "Show in the activity panel" end)
 end
 
 -- Show / hide and reorder the channel list.
 local CH_ROW = 20
 
 function PAGES.channels(p)
-  Label(p, "Add channels to the view with", 4)
-  Segment(p, 19, { { "Ctrl-click", "ctrl" }, { "Shift-click", "shift" }, { "Alt-click", "alt" } },
+  Choice(p, 4, "Add channels to the view", { { "Ctrl-click", "ctrl" }, { "Shift-click", "shift" }, { "Alt-click", "alt" } },
     function() return cfg.multiKey end,
     function(v) ns.Set("multiKey", v) end)
-  Toggle(p, 44, "Channel tooltips", function() return cfg.channelTips end,
+  Toggle(p, 31, "Channel tooltips", function() return cfg.channelTips end,
     function(v) ns.Set("channelTips", v) end)
-  local hint = Hint(p, "", 70)
-  local first = 88
-  local visible = floor((PANEL_H - TOP - first - 4) / CH_ROW)
+  -- which part of the list is shown to switch on and off: everything, or one group
+  -- (the Feeds one lists the feeds the left pane can have)
   local rows, offset, items = {}, 0, {}
+  local filter = "all"
+  local Fill
+  Choice(p, 53, "Show in this list", {
+    { "Everything", "all" }, { "Channels", "Channels" }, { "Social", "Social" }, { "Feeds", "Feeds" },
+  }, function() return filter end, function(v)
+    filter = v
+    offset = 0
+    Fill()
+  end)
+  local hint = Hint(p, "", 82)
+  local first = 98  local visible = floor((PANEL_H - TOP - first - 4) / CH_ROW)
 
   local function MakeRow(i)
     local r = CreateFrame("Button", nil, p)
@@ -738,10 +1052,10 @@ function PAGES.channels(p)
     return r
   end
 
-  local function Fill()
+  function Fill()
     items = {}
     for _, g in ipairs(ns.GROUP_ORDER) do
-      if g ~= "Whispers" then
+      if g ~= "Whispers" and (filter == "all" or filter == g) then
         local list = ns.GroupList(g, true)
         if #list > 0 then
           items[#items + 1] = { header = g }
@@ -750,8 +1064,8 @@ function PAGES.channels(p)
       end
     end
     offset = max(0, min(offset, #items - visible))
-    hint:SetText(#items > visible and "Switch off to hide. Arrows reorder. Scroll for more."
-      or "Switch off to hide. Arrows reorder.")
+    local what = filter == "Feeds" and "Switch off to take a feed out of the left pane." or "Switch off to hide."
+    hint:SetText(#items > visible and (what .. " Arrows reorder. Scroll for more.") or (what .. " Arrows reorder."))
     for i = 1, visible do
       local r = rows[i] or MakeRow(i)
       local it = items[offset + i]
@@ -791,79 +1105,56 @@ end
 function PAGES.feeds(p)
   Hint(p, "Where should each kind of message go?", 4)
   local y = 22
-  for _, rule in ipairs(ns.FEED_RULES) do
-    local lab = CreateFrame("Frame", nil, p)
-    lab:SetPoint("TOPLEFT", 12, -y)
-    lab:SetSize(104, 19)
-    lab:EnableMouse(true)
-    local fs = FS(lab, 11, "text", "")
-    fs:SetPoint("LEFT")
-    fs:SetText(rule.label)
-    Tooltip(lab, rule.label, rule.tip)
-    Segment(p, y, rule.options,
-      function() return ns.FeedTarget(rule.id) end,
-      function(v)
-        ns.SetEntry("feeds", rule.id, v)
-        ns.SyncFeeds()                       -- the Boss feed comes and goes with its rule
-      end,
-      118, PANEL_W - 130)
-    y = y + 23
-  end
-  Hint(p, "Applies to new messages. Hidden ones are still saved.", y + 3)
-  Divider(p, y + 21)
-  Toggle(p, y + 27, "Mentions feed", function() return cfg.mentionFeed end,
+  y = y + RadioGrid(p, y, FEED_COLS, ns.FEED_RULES,
+    function(rule) return ns.FeedTarget(rule.id) end,
+    function(rule, v)
+      ns.SetEntry("feeds", rule.id, v)
+      ns.SyncFeeds()                         -- the Boss feed comes and goes with its rule
+      Refresh()
+    end)
+  Hint(p, "Applies to new messages. Hidden ones are still saved.", y + 2)
+  Divider(p, y + 15)
+  Toggle(p, y + 19, "Mentions feed", function() return cfg.mentionFeed end,
     function(v) ns.Set("mentionFeed", v); ns.SyncFeeds() end,
     "Collects a copy of every message with your name. The original stays where it was said.")
-  Toggle(p, y + 49, "Watch feed", function() return cfg.watchFeed end,
+  Toggle(p, y + 39, "Watch feed", function() return cfg.watchFeed end,
     function(v) ns.Set("watchFeed", v); ns.SyncFeeds() end,
     "Collects public channel and Say messages with your alert words (Settings > Alerts).")
 end
 
--- Pop-ups and sounds, one switch each.
+-- Pop-ups and sounds: for each kind of message, one of four ways to be told.
 local ALERTS = {
   { "Whispers", "Whisper", "Private messages to you." },
   { "My name", "Name", "Someone says your first name in any channel you haven't hidden." },
   { "Alert words", "Words", "Someone says one of your words below." },
   { "Raid warnings", "Raid", "Raid warnings. Their pop-up shows even when the raid channel is on screen." },
 }
-local POP_X, SND_X = 200, 254
+local HOW = { { "Nothing", "off" }, { "Pop-up", "pop" }, { "Sound", "sound" }, { "Both", "both" } }
+local ALERT_COLS = {
+  { head = "Nothing", value = "off", tip = "No pop-up and no sound." },
+  { head = "Pop-up", value = "pop", tip = "A pop-up, without a sound." },
+  { head = "Sound", value = "sound", tip = "A sound, without a pop-up." },
+  { head = "Both", value = "both", tip = "A pop-up and a sound." },
+}
 
 function PAGES.alerts(p)
-  Label(p, "Alert me about", 6)
-  for _, col in ipairs({ { "Pop-up", POP_X }, { "Sound", SND_X } }) do
-    local fs = FS(p, 11, "dim", "")
-    fs:SetPoint("TOP", p, "TOPLEFT", col[2], -6)
-    fs:SetJustifyH("CENTER")
-    fs:SetText(col[1])
-  end
-
-  local y = 24
+  Label(p, "Tell me about", 6)
+  local y = 22
+  local rows = {}
   for _, alert in ipairs(ALERTS) do
-    local lab = CreateFrame("Frame", nil, p)
-    lab:SetPoint("TOPLEFT", 12, -y)
-    lab:SetSize(130, 20)
-    lab:EnableMouse(true)
-    local fs = FS(lab, 12, "text", "")
-    fs:SetPoint("LEFT")
-    fs:SetText(alert[1])
-    Tooltip(lab, alert[1], alert[3])
-    for _, col in ipairs({ { "pop", POP_X }, { "snd", SND_X } }) do
-      local key = col[1] .. alert[2]
-      local b = CreateFrame("Button", nil, p)
-      b:SetSize(40, 20)
-      b:SetPoint("TOP", p, "TOPLEFT", col[2], -y)
-      local sw = Switch(b)
-      sw:SetPoint("CENTER")
-      b:SetScript("OnClick", function()
-        ns.Set(key, not cfg[key])
-        if col[1] == "snd" and cfg[key] then ns.PlayAlertSound() end   -- hear what you switched on
-        Refresh()
-      end)
-      OnRefresh(function() sw:Set(cfg[key]) end)
-    end
-    y = y + 22
+    rows[#rows + 1] = { label = alert[1], tip = alert[3], options = HOW, pop = "pop" .. alert[2], snd = "snd" .. alert[2] }
   end
-  y = y + 6
+  y = y + RadioGrid(p, y, ALERT_COLS, rows, function(row)
+    if cfg[row.pop] and cfg[row.snd] then return "both" end
+    if cfg[row.pop] then return "pop" end
+    return cfg[row.snd] and "sound" or "off"
+  end, function(row, v)
+    ns.Set(row.pop, v == "pop" or v == "both")
+    ns.Set(row.snd, v == "sound" or v == "both")
+    if v == "sound" or v == "both" then ns.PlayAlertSound() end          -- hear what you switched on
+    Refresh()
+  end)
+  y = y + 8
 
   Label(p, "Alert words, separated by commas", y)
   local box = CreateFrame("EditBox", nil, p)
@@ -893,33 +1184,39 @@ function PAGES.alerts(p)
     if not box:HasFocus() then box:SetText(cfg.alertWords) end
     example:SetShown(box:GetText() == "")
   end)
-  y = y + 42
+  y = y + 46
 
-  Selector(p, y, "Sound", ns.SoundList, function() return cfg.alertSound end, function(v)
+  Choice(p, y, "Sound", NamedList(ns.SoundList), function() return cfg.alertSound end, function(v)
     ns.Set("alertSound", v)
     ns.PlayAlertSound()
-  end)
-  y = y + 28
+  end, { arrows = true })
+  y = y + ROW + 2
 
   Slider(p, y, "Pop-up time", 0, 20, 1,
     function() return cfg.toastSec end,
     function(v) ns.Set("toastSec", floor(v + 0.5)) end,
     function(v) return floor(v + 0.5) == 0 and "until clicked" or (floor(v + 0.5) .. " s") end,
     function() ns.Toast("Pop-up preview", "This is how long a notification stays.", ns.W.active, { 1, 0.82, 0.3 }) end)
-  y = y + 36
+  y = y + 40
 
-  Toggle(p, y, "Quiet during combat", function() return cfg.quietCombat end,
-    function(v) ns.Set("quietCombat", v) end, "No pop-ups or sounds while you are fighting.")
-  y = y + 22
-  Toggle(p, y, "Quiet in dungeons and raids", function() return cfg.quietInstance end,
-    function(v) ns.Set("quietInstance", v) end, "No pop-ups or sounds inside a dungeon or raid.")
+  -- the two quiet settings are one choice of where to be left in peace
+  Choice(p, y, "Keep quiet", {
+    { "Never", "never" }, { "In combat", "combat" }, { "In dungeons and raids", "instance" }, { "Both", "both" },
+  }, function()
+    if cfg.quietCombat and cfg.quietInstance then return "both" end
+    if cfg.quietCombat then return "combat" end
+    return cfg.quietInstance and "instance" or "never"
+  end, function(v)
+    ns.Set("quietCombat", v == "combat" or v == "both")
+    ns.Set("quietInstance", v == "instance" or v == "both")
+  end, { tip = "No pop-ups or sounds while you are fighting, or inside a dungeon or raid." })
 end
-
 -- ---------------------------------------------------------------------------
 -- Panel
 -- ---------------------------------------------------------------------------
 local function ShowTab(id)
   if not S.pages[id] then id = "look" end
+  CloseMenu()
   ns.Set("settingsTab", id)
   for key, page in pairs(S.pages) do page:SetShown(key == id) end
   Refresh()
@@ -969,6 +1266,7 @@ local function Build()
   p:SetClampedToScreen(true)
   p:EnableMouse(true)
   p:Hide()
+  p:SetScript("OnHide", function() S.held = nil; CloseMenu() end)
 
   local bg = p:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
@@ -1053,14 +1351,30 @@ local function Place()
   end
 end
 
+-- Held: pinned to the screen where it is, instead of following the window.
+function S.Hold()
+  local l, b = S.panel:GetLeft(), S.panel:GetBottom()
+  if not (l and b) then return end
+  S.panel:ClearAllPoints()
+  S.panel:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l, b)
+  S.held = true
+end
+
+function S.Release()
+  S.held = nil
+  if not ns.W.scaleTo then ns.PlaceSettings() end        -- otherwise once the window has settled
+end
+
 -- The member drawer opened or closed: keep the panel clear of it.
 function ns.PlaceSettings()
-  if S.built and S.panel:IsShown() then Place() end
+  if S.built and S.panel:IsShown() and not S.held then Place() end
 end
 
 function ns.ToggleSettings()
   Build()
   if S.panel:IsShown() then
+    S.held = nil
+    CloseMenu()
     S.panel:Hide()
   else
     Place()

@@ -32,7 +32,7 @@ local function Where() return D.inst and "Settings > Instance." or "Settings > W
 -- Everything that can be picked besides the chat channels. "whispers" = every whisper chat.
 local FIXED = {
   { "loot", "Loot & rewards" }, { "system", "System" }, { "whispers", "Whispers" },
-  { "mentions", "Mentions" }, { "watch", "Watch" }, { "boss", "Boss & warnings" },
+  { "mentions", "Mentions" }, { "watch", "Watch" }, { "boss", "Boss & warnings" }, { "quests", "Quests" }, { "rolls", "Loot rolls" }, { "auction", "Auction house" },
   { "say", "Say" }, { "guild", "Guild" }, { "officer", "Officers" },
   { "party", "Party" }, { "raid", "Raid" }, { "instance", "Instance" },
 }
@@ -204,8 +204,20 @@ local function Room(dir)
 end
 
 local function Direction()
-  if Room("UP") < MIN_H and Room("DOWN") > Room("UP") then return "DOWN" end
-  return "UP"
+  if cfg.activityEdge == "top" then return "UP" end
+  if cfg.activityEdge == "bottom" then return "DOWN" end
+  -- automatic: towards the middle of the screen. A window in the lower half opens it
+  -- above, one in the upper half below. (With no room that way, the other.)
+  local _, cy = W.win:GetCenter()
+  local top = UIParent:GetTop()
+  local dir = "UP"
+  if cy and top then
+    local ratio = (W.win:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+    dir = (cy * ratio > top / 2) and "DOWN" or "UP"
+  end
+  local other = dir == "UP" and "DOWN" or "UP"
+  if Room(dir) < MIN_H and Room(other) > Room(dir) then return other end
+  return dir
 end
 
 -- How tall the open drawer is: your chosen height, less when the screen runs out.
@@ -239,6 +251,7 @@ function ns.PlaceTopDrawer()
   panel:SetHeight(max(1, cur))
   panel:SetShown(cur > 0)
   tab:SetShown(on and not D.closing)
+  ns.ShapeTab(tab, dir == "UP" and "top" or "bottom")
   -- the arrow points the way the drawer will go next
   local pointsUp = (dir == "UP") ~= D.open
   D.arrow:SetRotation(pointsUp and 0 or math.pi)
@@ -411,7 +424,7 @@ function ns.BuildTopDrawer()
   end)
   handle:SetScript("OnMouseUp", StopDrag)
   handle:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    ns.TipAt(self)
     GameTooltip:SetText("Drag to resize")
     GameTooltip:Show()
   end)
@@ -424,15 +437,17 @@ function ns.BuildTopDrawer()
   local tbg = tab:CreateTexture(nil, "BACKGROUND")
   tbg:SetAllPoints()
   ns.RegTex(tbg, "panel")
-  ns.MakeBorder(tab)
+  tab.flat = ns.MakeBorder(tab)
+  tab.flat[#tab.flat + 1] = tbg
+  tab.shape = ns.Soft(tab, "BACKGROUND", 0, 5)
   D.arrow = tab:CreateTexture(nil, "ARTWORK")
   D.arrow:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
-  D.arrow:SetSize(12, 12)
+  D.arrow:SetSize(14, 14)
   D.arrow:SetPoint("CENTER")
   tab:SetScript("OnClick", function() ns.SetTopDrawerOpen(not D.open, true) end)
   tab:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Top drawer")
+    ns.TipAt(self)
+    GameTooltip:SetText("Activity panel")
     GameTooltip:AddLine("Choose what shows here in " .. Where(), 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)

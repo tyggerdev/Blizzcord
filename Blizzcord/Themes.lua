@@ -7,7 +7,7 @@
 
 local _, ns = ...
 
-ns.THEME_ORDER = { "dark", "glass", "midnight", "ember", "alliance", "horde", "fel", "rose" }
+ns.THEME_ORDER = { "dark", "glass", "silver", "gold", "midnight", "ember", "alliance", "horde", "fel", "rose" }
 
 ns.THEMES = {
   dark = {
@@ -25,6 +25,22 @@ ns.THEMES = {
     hover = { 1, 1, 1, 0.08 }, activebg = { 0.369, 0.902, 0.902, 0.16 },
     accent = "5EE6E6", onAccent = "FFFFFF", activebar = true, inbg = { 0, 0, 0, 0.25 },
     text = "EAF2F7", dim = "9FB0BD", faint = "6F8190", gold = "FFD36B", red = "FF5D73",
+  },
+  silver = {            -- dark brushed silver, as glass
+    label = "Silver", icons = "modern", bga = 0.50, wash = "8E98AA", wash2 = "1B2231",
+    win = "0F1218", head = "FFFFFF", rail = "FFFFFF", hk = 0.10, rk = 0.06, ck = 0.08,
+    border = { 0.82, 0.86, 0.93, 0.24 }, sep = { 0.82, 0.86, 0.93, 0.11 },
+    hover = { 0.82, 0.86, 0.93, 0.09 }, activebg = { 0.78, 0.83, 0.92, 0.17 },
+    accent = "C7CEDB", onAccent = "0F1218", activebar = true, inbg = { 0, 0, 0, 0.28 },
+    text = "ECEFF4", dim = "A6AEBB", faint = "707887", gold = "F0D58A", red = "FF5D73",
+  },
+  gold = {              -- dark old gold, as glass
+    label = "Gold", icons = "modern", bga = 0.50, wash = "B38A2E", wash2 = "3A2508",
+    win = "16110A", head = "FFFFFF", rail = "FFFFFF", hk = 0.10, rk = 0.06, ck = 0.08,
+    border = { 0.96, 0.78, 0.40, 0.28 }, sep = { 0.96, 0.78, 0.40, 0.12 },
+    hover = { 0.96, 0.78, 0.40, 0.09 }, activebg = { 0.92, 0.73, 0.31, 0.19 },
+    accent = "E6BA50", onAccent = "16110A", activebar = true, inbg = { 0, 0, 0, 0.28 },
+    text = "F5EDDD", dim = "B5A78D", faint = "7C705B", gold = "FFD974", red = "FF5D73",
   },
   midnight = {
     label = "Midnight", icons = "midnight", bga = 0.94, wash = "3A2C86", wash2 = "101B45",

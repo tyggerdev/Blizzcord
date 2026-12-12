@@ -68,6 +68,32 @@ function ns.ClassIcon(class, size, theme)
   return s
 end
 
+-- Faces. They travel as plain text (":)"), so everybody gets something readable; Blizzcord
+-- shows the picture in its place. media\faces.tga holds them four across, four down.
+ns.FACES = { ":)", ":D", ";)", ":P", ":(", ":O", "<3", "xD", ":3", ":/", ">:(", "8-)", ":'(", "-_-", ":*", "O:)" }
+local FACE_SHEET = "Interface\\AddOns\\Blizzcord\\media\\faces.tga"
+local FACE_INDEX = {}
+for i, text in ipairs(ns.FACES) do FACE_INDEX[text] = i end
+for alias, i in pairs({ [":-)"] = 1, [":-D"] = 2, [";-)"] = 3, [":-P"] = 4, [":p"] = 4, [":-("] = 5, [":-O"] = 6,
+    [":o"] = 6, ["XD"] = 8, [":-/"] = 10, [":-*"] = 15 }) do
+  FACE_INDEX[alias] = i
+end
+
+-- Which face a word is, if it is one.
+function ns.FaceIndex(word) return FACE_INDEX[word] end
+
+local function FaceCell(i)
+  local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+  return col, row
+end
+
+-- The picture of face `i`, to put inside text (lines up well where the line spacing is plain).
+function ns.FaceIcon(i, size)
+  local col, row = FaceCell(i)
+  return string.format("|T%s:%d:%d:0:0:256:256:%d:%d:%d:%d|t", FACE_SHEET, size, size,
+    col * 64, (col + 1) * 64, row * 64, (row + 1) * 64)
+end
+
 function ns.ClearIconCache()
   wipe(cache)
 end

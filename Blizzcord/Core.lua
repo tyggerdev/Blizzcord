@@ -5,17 +5,23 @@
 local ADDON, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.3.0"
+ns.VERSION = "1.4.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
   theme        = "dark",      -- a key of ns.THEMES (Themes.lua)
-  layout       = "line",      -- grouped | line (new users; see ns.KeepOldLook)
+  layout       = "line",      -- grouped | line (new users get line; see ns.KeepOldLook)
+  inputStyle   = "pill",      -- the input line: pill (a taller rounded line) | plain (a flat strip)
+  shape        = "round",     -- the window's look: round (always, in the game) | square (tests only)
+  scale        = 1,           -- window size, 0.7 to 1.5
+  clearOnLogout = false,      -- erase the saved chat each time you log out (never on /reload)
   separator    = "gap",       -- between speakers: none | line | gap | name | bar
   rail         = true,        -- channel list expanded
   members      = false,       -- member panel shown
   topDrawer    = false,       -- the drawer that rolls up from the title bar (Settings > Window)
   topOpen      = false,       -- ... rolled out
+  panelSide    = "auto",      -- search and recent speakers open: "auto" (where there is room), "right", "left"
+  activityEdge = "auto",      -- the activity panel: "auto" (above, or below with no room), "top", "bottom"
   topHeight    = 140,         -- ... how tall, as you dragged it
   topFeeds     = { loot = true, system = true },   -- ... what it shows ("whispers" = all of them)
   minimized    = false,
@@ -26,8 +32,9 @@ ns.DEFAULTS = {
   instFeeds    = { party = true, raid = true, instance = true, whispers = true, boss = true },
   fade         = false,      -- fade the window chrome when idle (off by default)
   fadeDelay    = 5,           -- seconds without mouse / typing before idle
-  idleAlpha    = 0,           -- how visible the chrome stays while idle: 0 = text only, 1 = not faded
-  idleCollapse = true,        -- idle also collapses the channel list, wake expands it again
+  idleAlpha    = 0.25,        -- how visible the whole window stays while idle: 0 = gone, 1 = not faded
+  idleMinimize = false,       -- idle minimizes the window (and wake restores it)
+  idleCollapse = false,       -- idle collapses the channel list, wake expands it again
   toastSec     = 6,           -- 0 = stay until clicked
   bgAlpha      = -1,          -- -1 = use the theme's own value
   iconStyle    = "auto",      -- auto (follows theme) | modern | midnight   (own sheets: later)
@@ -39,6 +46,7 @@ ns.DEFAULTS = {
   imStyle      = true,        -- ask for the IM chat style so the input line is always shown
   hideStock    = true,        -- hide Blizzard's chat frames (alpha + mouse only)
   wakeOnMessage = true,
+  wakeFor      = { whispers = true, guild = true, mentions = true },   -- what ends idle when it arrives
   fancy        = true,        -- tinted inline texture for the mention bar (turn off if it prints as text)
   font         = "Default",   -- a name from ns.FontList()
   showIcon     = true,        -- class icon in front of names
@@ -56,6 +64,7 @@ ns.DEFAULTS = {
   channelTips  = true,        -- tooltips on the channel list
   recall       = true,        -- Up / Down in the input line bring back messages and commands
   reactions    = true,        -- react to messages (hidden addon messages, Blizzcord users only)
+  facePics     = true,        -- show typed faces like :) as pictures (the text is what is sent)
   popWhisper   = true,        -- alerts: a pop-up and / or a sound for each kind
   popName      = true,
   popWords     = false,
@@ -110,9 +119,16 @@ end
 
 function ns.LoadSaved()
   KeepOldLook()
+  -- Fading used to fold the list with it unless that was switched off: keep it for those
+  -- who fade, now that folding has its own choice (and is off unless chosen).
+  if BlizzcordDB.fade == true and BlizzcordDB.idleCollapse == nil then BlizzcordDB.idleCollapse = true end
+  -- The idle opacity used to leave the text alone (0 = text only). It fades the text as well
+  -- now, so that old 0 becomes a low but visible value, once.
+  if BlizzcordDB.idleAlpha == 0 and not BlizzcordDB.idleAlphaFades then BlizzcordDB.idleAlpha = 0.2 end
+  BlizzcordDB.idleAlphaFades = true
   for k, v in pairs(BlizzcordDB) do
     local d = ns.DEFAULTS[k]
-    if d ~= nil and type(v) == type(d) then cfg[k] = v end
+    if d ~= nil and type(v) == type(d) and k ~= "shape" and k ~= "inputStyle" then cfg[k] = v end   -- always rounded
   end
 end
 

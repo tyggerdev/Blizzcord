@@ -34,7 +34,7 @@ ns.GROUP_ORDER = { "Channels", "Social", "Whispers", "Feeds" }
 ns.GROUP_CHATS = { party = true, raid = true, instance = true }
 
 local TEMPLATES = {
-  say     = { label = "Say",            tag = "S", group = "Channels", order = 10, topic = "Nearby players",           ctype = "SAY" },
+  say     = { label = "Say",            tag = "S", group = "Social",   order = 9,  topic = "Nearby players",           ctype = "SAY" },
   guild   = { label = "Guild",          tag = "G", group = "Social",   order = 10, topic = "Guild chat",               ctype = "GUILD" },
   officer = { label = "Officers",       tag = "O", group = "Social",   order = 11, topic = "Officer chat",             ctype = "OFFICER" },
   party   = { label = "Party",          tag = "P", group = "Social",   order = 12, topic = "Party chat",               ctype = "PARTY" },
@@ -43,11 +43,14 @@ local TEMPLATES = {
   chx     = { label = "Channels",       tag = "#", group = "Channels", order = 90, topic = "Chat channels",            ctype = "CHANNEL" },
   whisperx = { label = "Whispers",      tag = "@", group = "Whispers", order = 1,  topic = "Whispers",                 ctype = "WHISPER" },
   loot    = { label = "Loot & rewards", tag = "$", group = "Feeds",    order = 10, topic = "Loot, money, XP and reputation", ctype = "LOOT", feed = true },
-  system  = { label = "System",         tag = "!", group = "Feeds",    order = 11, topic = "System messages",          ctype = "SYSTEM", feed = true },
+  system  = { label = "System",         tag = "!", group = "Feeds",    order = 12, topic = "System messages",          ctype = "SYSTEM", feed = true },
   -- mentions and watch hold copies (the message stays where it was said too)
   mentions = { label = "Mentions",      tag = "*", group = "Feeds",    order = 5,  topic = "Messages with your name",  ctype = "SYSTEM", color = { 1, 0.82, 0.3 }, feed = true },
   watch   = { label = "Watch",          tag = "?", group = "Feeds",    order = 6,  topic = "Your alert words, from public chat", ctype = "SYSTEM", color = { 0.45, 0.8, 1 }, feed = true },
   boss    = { label = "Boss & warnings", tag = "B", group = "Feeds",   order = 7,  topic = "Boss messages and raid warnings", ctype = "RAID_WARNING", feed = true },
+  rolls   = { label = "Loot rolls",     tag = "%", group = "Feeds",    order = 11, topic = "Need, greed and pass rolls, and who won", ctype = "LOOT", feed = true },
+  quests  = { label = "Quests",         tag = "Q", group = "Feeds",    order = 9,  topic = "Quests accepted, progress and completed", ctype = "SYSTEM", color = { 0.55, 0.85, 0.35 }, feed = true },
+  auction = { label = "Auction house",  tag = "A", group = "Feeds",    order = 13, topic = "Auction house notices",    ctype = "SYSTEM", color = { 0.95, 0.75, 0.3 }, feed = true },
   -- Messages switched to "Hide" land here: never listed, but still saved to the history.
   hidden  = { label = "Hidden",         tag = "-", group = "Hidden",   order = 99, topic = "Hidden messages",          ctype = "SYSTEM", feed = true },
 }
@@ -84,6 +87,12 @@ ns.FEED_RULES = {
   { id = "boss", label = "Boss / battle", options = { { "Boss", "boss" }, SYS, HIDE },
     tip = "Boss emotes and whispers, battleground announcements. Boss also gets a copy of raid warnings.",
     events = { "RAID_BOSS_EMOTE", "RAID_BOSS_WHISPER", "BG_SYSTEM_NEUTRAL", "BG_SYSTEM_ALLIANCE", "BG_SYSTEM_HORDE" } },
+  { id = "rolls", label = "Loot rolls", options = { { "Rolls", "rolls" }, LOOT, SYS, HIDE },
+    tip = "Need, greed and pass rolls, and who won the item.", events = {} },
+  { id = "quests", label = "Quests", options = { { "Quests", "quests" }, SYS, HIDE },
+    tip = "Quests you accept, make progress on, finish or fail.", events = {} },
+  { id = "auction", label = "Auction house", options = { { "Auction", "auction" }, SYS, HIDE },
+    tip = "Auctions created, sold, won or outbid, and bids placed.", events = {} },
   { id = "addons", label = "Addon text", options = { SYS, HIDE },
     tip = "Text printed by addons and by commands such as /played.", events = {} },
 }
@@ -101,6 +110,56 @@ function ns.FeedTarget(id)
     if opt[2] == chosen then return chosen end
   end
   return rule.options[1][2]
+end
+
+-- The game's own wording for a kind of notice (a list of global strings, e.g. "%s won: %s"),
+-- turned into patterns, so it still matches in every language.
+local function Patterns(names)
+  local out = {}
+  for _, name in ipairs(names) do
+    local tpl = _G[name]
+    if type(tpl) == "string" then
+      local p = tpl:gsub("%%%d?%$?[sd]", "\001"):gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"):gsub("\001", ".-")
+      out[#out + 1] = "^" .. p .. "$"
+    end
+  end
+  return out
+end
+
+local function Matches(list, msg)
+  for _, p in ipairs(list) do
+    if msg:find(p) then return true end
+  end
+  return false
+end
+
+local rollPatterns, auctionPatterns
+local function IsRollNotice(msg)
+  rollPatterns = rollPatterns or Patterns({
+    "LOOT_ROLL_ROLLED_NEED", "LOOT_ROLL_ROLLED_NEED_ROLE_BONUS", "LOOT_ROLL_ROLLED_GREED", "LOOT_ROLL_ROLLED_DE",
+    "LOOT_ROLL_ROLLED_TRANSMOG", "LOOT_ROLL_NEED", "LOOT_ROLL_NEED_SELF", "LOOT_ROLL_GREED", "LOOT_ROLL_GREED_SELF",
+    "LOOT_ROLL_DISENCHANT", "LOOT_ROLL_DISENCHANT_SELF", "LOOT_ROLL_TRANSMOG", "LOOT_ROLL_TRANSMOG_SELF",
+    "LOOT_ROLL_PASSED", "LOOT_ROLL_PASSED_AUTO", "LOOT_ROLL_PASSED_AUTO_FEMALE", "LOOT_ROLL_PASSED_SELF",
+    "LOOT_ROLL_PASSED_SELF_AUTO", "LOOT_ROLL_WON", "LOOT_ROLL_YOU_WON", "LOOT_ROLL_ALL_PASSED" })
+  return Matches(rollPatterns, msg)
+end
+
+-- Quests accepted, progressed, completed or failed, in the game's own wording.
+local questPatterns
+local function IsQuestNotice(msg)
+  questPatterns = questPatterns or Patterns({
+    "ERR_QUEST_ACCEPTED_S", "ERR_QUEST_COMPLETE_S", "ERR_QUEST_FAILED_S", "ERR_QUEST_FAILED_TIMER_S",
+    "ERR_QUEST_OBJECTIVE_COMPLETE_S", "ERR_QUEST_ADD_KILL_SUB_S", "ERR_QUEST_ADD_ITEM_SUB_S",
+    "ERR_QUEST_ADD_FOUND_SUB_S", "ERR_QUEST_ADD_PLAYER_KILL_SUB_S" })
+  return Matches(questPatterns, msg)
+end
+ns.IsQuestNotice = IsQuestNotice
+
+local function IsAuctionNotice(msg)
+  auctionPatterns = auctionPatterns or Patterns({
+    "ERR_AUCTION_STARTED", "ERR_AUCTION_REMOVED", "ERR_AUCTION_BID_PLACED", "ERR_AUCTION_WON_S",
+    "ERR_AUCTION_SOLD_S", "ERR_AUCTION_OUTBID_S", "ERR_AUCTION_EXPIRED_S", "ERR_AUCTION_REMOVED_S" })
+  return Matches(auctionPatterns, msg)
 end
 
 -- "X has come online." / "X has gone offline." arrive as plain system messages.
@@ -398,6 +457,9 @@ local OPTIONAL = {
   { "mentions", function() return ns.cfg.mentionFeed end },
   { "watch",    function() return ns.cfg.watchFeed end },
   { "boss",     function() return ns.FeedTarget("boss") == "boss" end },
+  { "rolls",    function() return ns.FeedTarget("rolls") == "rolls" end },
+  { "quests",   function() return ns.FeedTarget("quests") == "quests" end },
+  { "auction",  function() return ns.FeedTarget("auction") == "auction" end },
 }
 
 -- List the ones that are on (their saved lines come back); drop the others from the list.
@@ -773,6 +835,25 @@ ear:SetScript("OnEvent", function(_, event, text)
   if heardCount > 200 then heardOld, heard, heardCount = heard, {}, 0 end
 end)
 
+-- Quest progress ("Wolves slain: 3/8") is shown on screen by the game, not in chat. Those
+-- are brought in here, unless the same text also came through chat.
+local infoEar = CreateFrame("Frame")
+pcall(infoEar.RegisterEvent, infoEar, "UI_INFO_MESSAGE")
+local lastInfo, lastInfoAt = nil, 0
+infoEar:SetScript("OnEvent", function(_, _, _, text)
+  if type(text) ~= "string" or issecret(text) or not IsQuestNotice(text) then return end
+  local now = GetTime and GetTime() or 0
+  if text == lastInfo and now - lastInfoAt < 1 then return end
+  lastInfo, lastInfoAt = text, now
+  local info = _G.ChatTypeInfo and _G.ChatTypeInfo.SYSTEM
+  -- a moment later, once the chat copy (if there is one) has been heard
+  local function Bring()
+    if heard[text] or heardOld[text] then return end
+    ns.Safe(ns.Ingest, text, info and info.r or 1, info and info.g or 1, info and info.b or 0, nil, "CHAT_MSG_SYSTEM")
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(0.2, Bring) else Bring() end
+end)
+
 -- Second clue: the chat type's number (AddMessage's 5th argument). Each type is looked
 -- up by name; walking the whole ChatTypeInfo table did not find them in game.
 local typeByID
@@ -841,7 +922,13 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
   if not motd then
     local rule = etype and ruleByEvent[etype]
     if not rule and plain then
-      if etype == "SYSTEM" and IsOnlineNotice(msg) then
+      if etype == "LOOT" and IsRollNotice(msg) then
+        rule = ruleByID.rolls
+      elseif (etype == "SYSTEM" or not etype) and IsQuestNotice(msg) then
+        rule = ruleByID.quests
+      elseif (etype == "SYSTEM" or not etype) and IsAuctionNotice(msg) then
+        rule = ruleByID.auction
+      elseif etype == "SYSTEM" and IsOnlineNotice(msg) then
         rule = ruleByID.online
       elseif not ev and not etype and not msg:find("Blizzcord", 1, true) then
         rule = ruleByID.addons

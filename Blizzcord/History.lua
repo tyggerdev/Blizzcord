@@ -461,9 +461,32 @@ function ns.ArchiveStats()
   return convs, lines
 end
 
+-- Erase this character's saved chat (and its reactions). Only ever done at a real logout,
+-- and only when "Clear saved chat when I log out" is switched on (Settings > Chat; off by default).
+function ns.ArchiveWipe()
+  local a = Arch()
+  a.convs = {}
+  a.reactions = nil
+end
+
+-- The game says PLAYER_LOGOUT for /reload too: notice a reload so it never counts.
+local reloading = false
+local function NoteReload() reloading = true end
+if _G.hooksecurefunc then
+  if _G.ReloadUI then pcall(hooksecurefunc, "ReloadUI", NoteReload) end
+  if _G.C_UI and C_UI.Reload then pcall(hooksecurefunc, C_UI, "Reload", NoteReload) end
+end
+function ns.WillClearOnLogout() return ns.cfg.clearOnLogout and not reloading end
+
 local saver = CreateFrame("Frame")
 saver:RegisterEvent("PLAYER_LOGOUT")        -- also fires on /reload
-saver:SetScript("OnEvent", function() ns.Safe(ns.ArchivePack) end)
+saver:SetScript("OnEvent", function()
+  if ns.cfg.clearOnLogout and not reloading then
+    ns.Safe(ns.ArchiveWipe)
+  else
+    ns.Safe(ns.ArchivePack)
+  end
+end)
 
 -- The channels the user had selected (restored at login).
 function ns.SelectionSave(active, keys)

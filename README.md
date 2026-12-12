@@ -23,22 +23,22 @@ captures from the game, so fonts and spacing can differ slightly.*
 
 <img src=".previews/2-combined.png" width="590" alt="Guild and Raid shown together">
 
-**Members and recent speakers**
+**The side panels open towards the middle of the screen.** A window in the left half opens them to the
+right, one in the right half to the left (or choose a side in Settings > Window)
 
-<img src=".previews/3-members.png" width="740" alt="The recent speakers drawer beside General chat">
+<img src=".previews/4-sides.png" width="900" alt="Two windows, one in the left half of the screen with the recent speakers panel opening to its right, one in the right half with it opening to its left">
 
-**Top drawer**, with the window open and minimized
+**Activity panel**, above or below the window depending on where it sits, and with the window minimized
 
-<img src=".previews/6-top-drawer.png" width="900" alt="The top drawer showing loot and whispers, above the open window and above the minimized one">
+<img src=".previews/5-activity-panel.png" width="900" alt="The activity panel above a window low on the screen, below a window high on the screen, and above a minimized window">
 
-**Eight themes**
+**Ten themes**
 
-<img src=".previews/4-themes.png" width="900" alt="The Dark, Glass, Midnight, Ember, Alliance, Horde, Fel and Rose themes">
+<img src=".previews/3-themes.png" width="900" alt="The Dark, Glass, Silver, Gold, Midnight, Ember, Alliance, Horde, Fel and Rose themes">
 
-**Settings** (Alliance theme), with a theme being previewed
+**Settings:** feeds and alerts as grids, and the Idle tab
 
-<img src=".previews/5-settings.png" width="900" alt="A Horde theme preview beside the Look, Window and Alerts settings tabs">
-
+<img src=".previews/6-settings.png" width="900" alt="The Feeds grid, the Idle tab and the Alerts grid in the settings">
 ## Features
 - **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
   Feeds, with unread glow and mention counts. Hide, reorder or mute channels, collapse a category, and
@@ -54,14 +54,22 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Several channels at once:** click the round indicators, or Ctrl / Shift / Alt-click.
 - **Grouped or one-line messages**, with class icons, levels (when known), full names on Forever, and a
   choice of separators between speakers.
-- **Eight themes** (Dark, Glass, Midnight, Ember, Alliance, Horde, Fel, Rose), each fading its own
-  colours through the window background, with a preview when you point at one.
-- **Your window:** font and text size, background opacity, fade when idle, lock, and a minimize that
+- **Ten themes** (Dark, Glass, Silver, Gold, Midnight, Ember, Alliance, Horde, Fel, Rose), picked from a
+  drop-down or with the arrows, each fading its own colours through the window background, with a preview
+  when you point at one. The window, input line and channel list are rounded.
+- **Your window:** font and text size, background opacity, window scale, lock, and a minimize that
   slides down to the title bar and input line.
+- **Idle** (its own settings tab): when you stop using the window it can fade completely, fold the channel
+  list, or minimize like instance mode, after anything from 2 seconds to 5 minutes. Whispers, guild chat
+  and your name bring it back, or pick any channel or feed. Instance mode keeps priority inside instances.
+- **Side panels** (search and recent speakers) open towards the middle of the screen, so a window at either
+  edge of the screen works. Choose Right or Left in Settings > Window if you prefer.
 - **Alerts:** optional pop-ups and sounds for whispers, your name, your own alert words and raid
-  warnings, with quiet options for combat and instances.
-- **Feeds:** Mentions, Watch (your alert words, from public chat), Boss & warnings, loot and system.
-  Choose where NPC chatter, XP, achievements, notices and addon messages go, or hide them.
+  warnings, with quiet options for combat and instances. Alerts held back while you were busy are shown
+  afterwards if you did not see the messages.
+- **Feeds:** Mentions, Watch (your alert words, from public chat), Boss & warnings, Quests, loot and
+  system. A grid in the settings chooses where NPC chatter, XP, achievements, quests, notices and addon
+  messages go, or hides them, and Settings > Channels chooses which feeds appear in the left list.
 - **Up / Down** in the input line bring back your messages (with their channel) and `/` commands.
   Protected commands such as `/cast` and `/target` can only be recalled with the game's own **Alt+Up**.
 - **Copy chat** to the clipboard, and a members / recent speakers drawer: click a name to whisper them.
@@ -69,11 +77,12 @@ captures from the game, so fonts and spacing can differ slightly.*
   as a friend, ignore, look them up or copy the name. Right-clicking a name in the messages opens the
   game's own menu, with **Invite to guild** added. Right-click a channel to mute it, or party and raid
   chat to close them.
-- **Top drawer** (optional): switch it on in the Window settings, pick what it shows (loot, system,
-  whispers, guild, any channel), and roll it up from the title bar to watch those beside your chat. It
-  stays open when the window is minimized, and what you see there counts as read.
+- **Activity panel** (optional): switch it on in the Window settings, pick what it shows (loot, system,
+  whispers, guild, quests, any channel), and roll it out above or below the window (automatic by
+  default) to watch those beside your chat. It stays open when the window is minimized, and what you see
+  there counts as read.
 - **Instance mode** (optional): inside dungeons, raids or battlegrounds the window can minimize and the
-  top drawer roll out with its own choice of chat. Your usual setup comes back when you leave.
+  activity panel roll out with its own choice of chat. Your usual setup comes back when you leave.
 
 ## Install
 

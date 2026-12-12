@@ -141,6 +141,7 @@ end
 
 local function Step(eb, key)
   if IsAltKeyDown() then return end                             -- the game's own recall
+  if (ns.W and ns.W.compExtra or 0) > 0 then return end        -- wrapped onto lines: arrows move the cursor
   if _G.AutoCompleteBox and _G.AutoCompleteBox:IsShown() then return end   -- arrows pick a name
   if Restricted() then
     if not warned then
