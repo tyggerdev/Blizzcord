@@ -99,7 +99,6 @@ local function Boot()
   end
   C_Timer.After(10, function() ns.Safe(ns.RestoreSelection, true) end)
   ns.ApplyTheme()
-  ns.Print(format("v%s loaded. /blizzcord for options.", ns.VERSION))
 end
 
 local ev = CreateFrame("Frame")
@@ -358,7 +357,7 @@ local HELP = {
   "/blizzcord theme dark|glass|midnight|ember|alliance|horde|fel|rose",
   "/blizzcord layout grouped|line",
   "/blizzcord toast <seconds>   (0 = stay until clicked)",
-  "/blizzcord settings   (or the gear in the title bar)   /blizzcord copy",
+  "/blizzcord settings   (or the gear in the title bar)   /blizzcord copy   /blizzcord archive   (Forever: older chat by day)",
   "/blizzcord search <words>   (saved history, or the magnifier tab beside the window)",
   "/blizzcord fade on|off   /blizzcord fadedelay <seconds>   /blizzcord idlealpha 0-100   /blizzcord idlecollapse on|off",
   "/blizzcord names   (shows how player names were read; include this when reporting a name problem)",
@@ -366,7 +365,8 @@ local HELP = {
   "/blizzcord bg <0-100|auto>   /blizzcord font <size>   /blizzcord icons auto|modern|midnight",
   "/blizzcord stock on|off   (Blizzard's chat visible again)   /blizzcord im on|off",
   "/blizzcord test [whisper|party|raid|channels]   (sample chat, not saved)   /blizzcord test enter|leave   (instance mode)",
-  "/blizzcord clear (window only)   /blizzcord history   /blizzcord pos   /blizzcord reset   /blizzcord debug",
+  "/blizzcord version   (which Blizzcord you have, and whether a newer one has been seen)",
+  "/blizzcord clear (window only)   /blizzcord history   /blizzcord memory   /blizzcord pos   /blizzcord reset   /blizzcord debug",
 }
 
 local function Slash(msg)
@@ -412,12 +412,17 @@ local function Slash(msg)
     ns.ToggleSearch(arg)
   elseif cmd == "copy" then
     ns.ToggleCopy()
+  elseif cmd == "version" then
+    ns.PrintVersion()
+  elseif cmd == "archive" then
+    if ns.IS_FOREVER then ns.ToggleArchive() else ns.Print("the Archive is only on WoW Forever for now.") end
   elseif cmd == "names" then
-    if #ns.rawLog == 0 then
+    local raw = ns.RawLines()
+    if #raw == 0 then
       ns.Print("no player lines seen yet; talk in a channel or use /blizzcord test, then run this again.")
     else
       ns.Print(format("forever client: %s, surname separator: '%s'", tostring(ns.IS_FOREVER), tostring(ns.SEP)))
-      for _, line in ipairs(ns.rawLog) do print("  " .. line) end
+      for _, line in ipairs(raw) do print("  " .. line) end
     end
   elseif cmd == "idlecollapse" then
     ns.Set("idleCollapse", OnOff(arg, cfg.idleCollapse))
@@ -478,7 +483,33 @@ local function Slash(msg)
   elseif cmd == "history" then
     local convs, lines = ns.ArchiveStats()
     ns.Print(format("saved history: %d lines in %d conversations (per character, never trimmed).", lines, convs))
+    local moved = ns.Arch().archivedLines
+    if moved then
+      ns.Print(format("%d older lines were moved to the Archive (open it with /blizzcord archive); the last day and a few lines of each chat stay here.", moved))
+    end
     ns.Print("The game writes it to WTF\\...\\SavedVariables\\Blizzcord.lua on logout or /reload.")
+  elseif cmd == "memory" or cmd == "mem" then
+    -- What the game reports for this addon: now, and after a full clean-up (what is really
+    -- kept). The clean-up can make the game stutter for a moment, so this is only on request.
+    local usage = (_G.C_AddOns and C_AddOns.GetAddOnMemoryUsage) or _G.GetAddOnMemoryUsage
+    if not usage then
+      ns.Print("this game does not report memory use per addon.")
+    else
+      local function Used()
+        if _G.UpdateAddOnMemoryUsage then UpdateAddOnMemoryUsage() end
+        return usage("Blizzcord") or 0
+      end
+      local now = Used()
+      pcall(collectgarbage, "collect")
+      local kept = Used()
+      local count, convs = 0, 0
+      for _, c in pairs(ns.convs) do convs = convs + 1; count = count + #c.history end
+      local saved, lines, bytes = ns.ArchiveStats()
+      ns.Print(format("memory: %.1f MB in use, %.1f MB after a clean-up (%.1f MB was waiting to be freed).",
+        now / 1024, kept / 1024, math.max(0, now - kept) / 1024))
+      ns.Print(format("%d messages from %d conversations are held for the window; saved history is %d lines (%d KB of text) in %d conversations.",
+        count, convs, lines, math.floor(bytes / 1024), saved))
+    end
   elseif cmd == "pos" then
     local l, b = W.win:GetLeft(), W.win:GetBottom()
     ns.Print(format("window BOTTOMLEFT x=%.1f y=%.1f size %dx%d",

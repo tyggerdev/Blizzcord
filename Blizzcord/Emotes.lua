@@ -5,7 +5,6 @@
 -- button through ns.BuildEmotes.
 
 local _, ns = ...
-local cfg = ns.cfg
 local W = ns.W
 
 local MEDIA = "Interface\\AddOns\\Blizzcord\\media\\"
@@ -130,14 +129,6 @@ function ns.OpenEmotes()
   end
 end
 
-function ns.ToggleEmotes()
-  if not P.frame then return end
-  if P.frame:IsShown() then
-    P.frame:Hide()
-  else
-    ns.OpenEmotes()
-  end
-end
 
 function ns.BuildEmotes(comp)
   if P.frame then return end

@@ -1,0 +1,11 @@
+## Interface: 16001, 120107, 50504, 20506, 11509
+## Title: |cff7aa2ffBlizzcord|r Archive
+## Notes: Chat older than a day, kept apart so Blizzcord stays light. Loads only when you open the Archive (or when Blizzcord adds to it as you log out).
+## Version: 1.5.0
+## IconTexture: Interface\AddOns\Blizzcord\media\icon.tga
+## LoadOnDemand: 1
+## Dependencies: Blizzcord
+## SavedVariablesPerCharacter: BlizzcordArchive
+
+Archive.lua
+View.lua

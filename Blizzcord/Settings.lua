@@ -687,9 +687,15 @@ function PAGES.chat(p)
     function(v) ns.Set("facePics", v and true or false); ns.RenderAll() end,
     "Typed emoticons like :) and <3 appear as little pictures in chat. What is sent is still the text, so people without Blizzcord see it as usual.")
   y = y + 22
+  if ns.IS_FOREVER then
+    Toggle(p, y, "Move older chat to the Archive", function() return cfg.archiveRotate ~= false end,
+      function(v) ns.Set("archiveRotate", v and true or false) end,
+      "When you log out, chat older than a day moves into the Archive, a separate addon that Blizzcord only loads when you open it, so Blizzcord stays light. Open it with the calendar button in the title bar or /blizzcord archive. Nothing is ever deleted. Needs the Blizzcord_Archive addon enabled.")
+    y = y + 22
+  end
   Toggle(p, y, "Clear saved chat on logout", function() return cfg.clearOnLogout end,
     function(v) ns.Set("clearOnLogout", v and true or false) end,
-    "Erases this character's saved chat, including what search can find, each time you log out. Off by default. /reload never erases it.")
+    "Erases this character's saved chat and its Archive, including what search can find, each time you log out. Off by default. /reload never erases it.")
   y = y + 28
 
   -- sample chat and a pretend instance (the same as /blizzcord test <kind>)

@@ -39,12 +39,23 @@ right, one in the right half to the left (or choose a side in Settings > Window)
 **Settings:** feeds and alerts as grids, and the Idle tab
 
 <img src=".previews/6-settings.png" width="900" alt="The Feeds grid, the Idle tab and the Alerts grid in the settings">
+
+**The Archive** (WoW Forever): older chat by day on a calendar, with search across all of it
+
+<img src=".previews/7-archive.png" width="900" alt="The Archive window: a day of guild chat on the left, and search results for the word water on the right">
+
 ## Features
 - **Channel list** grouped into Channels, Social (Guild, Officers, Party, Raid, Instance), Whispers and
   Feeds, with unread glow and mention counts. Hide, reorder or mute channels, collapse a category, and
   drag its edge to set the width.
 - **Search** your saved history from the magnifier tab beside the window: all chats or just one, with the
   surrounding chat a click away, and a copy button.
+- **The Archive** (WoW Forever): chat older than a day moves, at logout, into a second addon that only loads
+  when you open it (calendar button in the title bar, or `/bc archive`). Pick a day on a calendar, choose
+  chats, search everything, click a result to read around it, and copy what is listed. Blizzcord stays
+  light, nothing is deleted, and with the Archive addon missing nothing moves.
+- **Version notice:** copies of Blizzcord tell each other their version, hidden, through your guild and group, and a
+  line in chat tells you when a newer one is out.
 - **A "NEW" line** where you left off, including what arrived while the window was minimized.
 - **Reactions:** hover a message to react to it. Only other Blizzcord users see reactions, and nothing is
   posted in chat. They work in guild, officer, group, whispers and custom channels, not in Say or the
@@ -90,7 +101,8 @@ right, one in the right half to the left (or choose a side in Settings > Window)
 
 **By hand:** download the zip from [Releases](../../releases) and unpack it so you have
 `World of Warcraft\<version folder>\Interface\AddOns\Blizzcord\Blizzcord.toc`, then restart the game.
-The version folder is `_forever_` or `_retail_`. The same zip works in both.
+The version folder is `_forever_` or `_retail_`. The same zip works in both. It holds two folders,
+`Blizzcord` and `Blizzcord_Archive` (the Archive, used on Forever); keep them side by side.
 
 ## Commands
 `/blizzcord` or `/bc`, or the gear in the title bar.
@@ -102,19 +114,25 @@ The version folder is `_forever_` or `_retail_`. The same zip works in both.
 | `/bc test enter` / `leave` | try instance mode without going anywhere |
 | `/bc search <words>` | search your saved history |
 | `/bc copy` | open the current view as text |
+| `/bc archive` | open the Archive of older chat (Forever) |
+| `/bc version` | which version you have, and whether a newer one was seen |
 | `/bc reset` | restore the window's size and position |
 | `/bc stock on` / `off` | show or hide Blizzard's chat |
 | `/bc help` | list every command |
 
 ## Your chat history
-Blizzcord saves chat, **including whispers**, for each character, and never trims it.
+Blizzcord saves chat, **including whispers**, for each character, and never deletes it.
 The game writes it on logout or `/reload` to a file on your own computer:
 
 `WTF\Account\<account>\<realm>\<character>\SavedVariables\Blizzcord.lua`
 
-Your history is never sent anywhere. (Reactions are the one thing Blizzcord sends: a short hidden addon
-message to the people in that chat.) The file grows as you play. To erase your history, close the game and delete
-that file and the `Blizzcord.lua.bak` beside it.
+On Forever, chat older than a day moves at logout into a second file beside it, which the Archive reads:
+
+`WTF\Account\<account>\<realm>\<character>\SavedVariables\Blizzcord_Archive.lua`
+
+Your history is never sent anywhere. (What Blizzcord does send is hidden addon messages to the people in
+a chat or your guild: reactions, and the version notice.) The files grow as you play. To erase your history,
+close the game and delete both files and the `.bak` copies beside them.
 
 ## Reporting a problem
 Please open an issue with what you did, what you expected and what happened. `/bc debug` prints useful

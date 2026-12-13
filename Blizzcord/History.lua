@@ -17,8 +17,7 @@
 -- numbers in it; a longer history would stop loading. Blocks keep far below that.
 
 local _, ns = ...
-local issecret = ns.issecret
-local lower, concat = string.lower, table.concat
+local lower, concat, format = string.lower, table.concat, string.format
 
 local LOAD_MAX = 300      -- records per conversation brought back into the window at login
 local BLOCK = 200         -- lines joined into one saved string
@@ -54,7 +53,7 @@ local function Serialize(rec)
     type(rec.class) == "string" and rec.class or "",
     Clean(ns.StableText(rec.author)),
     (type(rec.link) == "string" and rec.link:find("^BNplayer")) and "" or Clean(rec.link),
-    ns.RGB2Hex(rec.r, rec.g, rec.b),
+    speech and "" or ns.RGB2Hex(rec.r, rec.g, rec.b),     -- a message is drawn in its chat type's colour
     -- a copy in a feed also records where it came from: "EVENT>conversation"
     (type(rec.etype) == "string" and rec.etype or "") .. (rec.from and (">" .. Clean(rec.from)) or ""),
     rec.level and tostring(rec.level) or "",
@@ -64,45 +63,46 @@ end
 
 local function Deserialize(s)
   if type(s) ~= "string" then return nil end
-  local t, pos = {}, 1
-  for i = 1, 9 do
-    local e = s:find(SEP, pos, true)
-    if not e then return nil end
-    t[i] = s:sub(pos, e - 1)
-    pos = e + 1
-  end
-  t[10] = s:sub(pos)
+  -- All ten fields in one match: no table and no throw-away pieces for the fields not kept
+  -- (this runs for every saved line, for every conversation, at every login).
+  local f1, f2, flags, class, author, link, colour, event, level, text =
+    s:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+  if not text then return nil end
   -- Name codes saved by older versions belong to a past login and would now name someone else.
   if s:find("|K", 1, true) or s:find("|HBNplayer", 1, true) then
-    for _, i in ipairs({ 5, 10 }) do
-      t[i] = t[i]:gsub("|HBNplayer.-|h(.-)|h", "%1"):gsub("|K%a+%d+|k", "Battle.net friend")
-    end
-    if t[6]:find("^BNplayer") then t[6] = "" end
+    author = author:gsub("|HBNplayer.-|h(.-)|h", "%1"):gsub("|K%a+%d+|k", "Battle.net friend")
+    text = text:gsub("|HBNplayer.-|h(.-)|h", "%1"):gsub("|K%a+%d+|k", "Battle.net friend")
+    if link:find("^BNplayer") then link = "" end
   end
-  local ts = tonumber(t[1])
+  local ts = tonumber(f1)
   if not ts then return nil end
-  local r, g, b = ns.Hex2RGB(t[7] ~= "" and t[7] or "ffffff")
-  local etype, from = t[8]:match("^(.-)>(.+)$")
-  if from then t[8] = etype end
-  local rec = {
-    from = from,
-    ts = ts, old = true, archived = true, r = r, g = g, b = b,
-    kind = (t[2] == "s") and "speech" or "line",
-    mine = t[3]:find("m", 1, true) and true or nil,
-    mention = t[3]:find("n", 1, true) and true or nil,
-    etype = t[8] ~= "" and t[8] or nil,
-    level = tonumber(t[9]),
-  }
-  if rec.kind == "speech" then
-    rec.class = t[4] ~= "" and t[4] or nil
-    rec.author = t[5]
-    rec.link = t[6] ~= "" and t[6] or nil
-    rec.body = t[10]
-    rec.text = t[10]
-  else
-    rec.text = t[10]
+  local etype, from = event:match("^(.-)>(.+)$")
+  if from then event = etype end
+  -- Built whole, in one go: at most 16 fields (with the number and conversation added later),
+  -- which is all one table allocation holds. old = "saved" says it came from the archive.
+  if f2 == "s" then
+    return {
+      ts = ts, old = "saved", kind = "speech", from = from,
+      mine = flags:find("m", 1, true) and true or nil,
+      mention = flags:find("n", 1, true) and true or nil,
+      etype = event ~= "" and event or nil,
+      level = tonumber(level),
+      class = class ~= "" and class or nil,
+      author = author,
+      link = link ~= "" and link or nil,
+      body = text, text = text,
+    }
   end
-  return rec
+  local r, g, b = ns.Hex2RGB(colour ~= "" and colour or "ffffff")
+  return {
+    ts = ts, old = "saved", kind = "line", from = from, r = r, g = g, b = b,
+    -- the flags and level are kept as well: an old save holds some messages as lines (see Resplit)
+    mine = flags:find("m", 1, true) and true or nil,
+    mention = flags:find("n", 1, true) and true or nil,
+    etype = event ~= "" and event or nil,
+    level = tonumber(level),
+    text = text,
+  }
 end
 
 local function LinesIn(block)
@@ -154,6 +154,7 @@ function ns.ArchivePack()
 end
 
 -- The newest `n` saved lines of a conversation, oldest first.
+local cutFrom, cutTo = {}, {}          -- kept between calls
 local function Tail(c, n)
   local newest = {}
   local log = type(c.log) == "table" and c.log or {}
@@ -164,11 +165,15 @@ local function Tail(c, n)
   local blocks = type(c.blocks) == "table" and c.blocks or {}
   for b = #blocks, 1, -1 do
     if #newest >= n then break end
-    local lines = {}
-    for line in tostring(blocks[b]):gmatch("[^\n]+") do lines[#lines + 1] = line end
-    for i = #lines, 1, -1 do
+    -- where each line starts and ends, as numbers: only the lines wanted become strings
+    local block, count = tostring(blocks[b]), 0
+    for from, to in block:gmatch("()[^\n]+()") do
+      count = count + 1
+      cutFrom[count], cutTo[count] = from, to
+    end
+    for i = count, 1, -1 do
       if #newest >= n then break end
-      newest[#newest + 1] = lines[i]
+      newest[#newest + 1] = block:sub(cutFrom[i], cutTo[i] - 1)
     end
   end
   local out = {}
@@ -441,7 +446,7 @@ function ns.ArchiveIsDup(conv, rec)
   local mine = ns.StableText(rec.kind == "speech" and rec.body or rec.text)
   for i = #h, math.max(1, #h - 40), -1 do
     local o = h[i]
-    if o.archived and now - (o.ts or 0) < 600 then
+    if o.old == "saved" and now - (o.ts or 0) < 600 then
       local theirs = o.kind == "speech" and o.body or o.text
       if theirs == mine and (o.author == rec.author or conv.battleTag) then return true end
     end
@@ -450,23 +455,218 @@ function ns.ArchiveIsDup(conv, rec)
 end
 
 function ns.ArchiveStats()
-  local convs, lines = 0, 0
+  local convs, lines, bytes = 0, 0, 0
   for _, c in pairs(Arch().convs) do
     convs = convs + 1
-    if type(c.log) == "table" then lines = lines + #c.log end
+    if type(c.log) == "table" then
+      lines = lines + #c.log
+      for i = 1, #c.log do bytes = bytes + #c.log[i] end
+    end
     if type(c.blocks) == "table" then
-      for i = 1, #c.blocks do lines = lines + LinesIn(c.blocks[i]) end
+      for i = 1, #c.blocks do
+        lines = lines + LinesIn(c.blocks[i])
+        bytes = bytes + #c.blocks[i]
+      end
     end
   end
-  return convs, lines
+  return convs, lines, bytes
 end
 
--- Erase this character's saved chat (and its reactions). Only ever done at a real logout,
--- and only when "Clear saved chat when I log out" is switched on (Settings > Chat; off by default).
+-- ---------------------------------------------------------------------------
+-- The Archive. Chat older than a day moves, at logout, into the Blizzcord_Archive addon: a
+-- separate load-on-demand addon whose saved file is only in memory when it is loaded. Blizzcord
+-- keeps just the last day (so logging in is light) and loads the Archive when you open it, and
+-- for a moment at logout to add to it (an addon can only save a file it has loaded).
+--
+-- Nothing is ever removed from here until the Archive is seen to hold it: a batch moved at one
+-- logout stays here as "pending" and is let go at the next logout or /reload, once the
+-- Archive, loaded again from its saved file, lists the batch. If it does not, the batch is added
+-- again (a batch can never be added twice).
+-- ---------------------------------------------------------------------------
+local ARCHIVE_ADDON = "Blizzcord_Archive"
+local KEEP_SECONDS = 24 * 60 * 60
+local KEEP_LINES = 30            -- a quiet chat still keeps its newest lines, so it never comes back empty
+
+local function LineTime(line) return tonumber(line:match("^(%d+)")) end
+
+-- Every saved line of a conversation, oldest first.
+local function EachLine(c, fn)
+  local blocks = type(c.blocks) == "table" and c.blocks or {}
+  for i = 1, #blocks do
+    for line in tostring(blocks[i]):gmatch("[^\n]+") do fn(line) end
+  end
+  local log = type(c.log) == "table" and c.log or {}
+  for i = 1, #log do fn(log[i]) end
+end
+ns.ArchiveEachLine = EachLine
+ns.ArchiveParse = Deserialize
+
+local function Store()
+  local s = _G.BlizzcordArchive
+  if type(s) ~= "table" then return nil end
+  if type(s.days) ~= "table" then s.days = {} end
+  if type(s.convs) ~= "table" then s.convs = {} end
+  if type(s.batches) ~= "table" then s.batches = {} end
+  s.version = 1
+  return s
+end
+
+-- The Archive's saved table, loading its addon if it is installed and enabled. Returns nil and
+-- the reason when it cannot be had.
+function ns.LoadArchive()
+  local s = Store()
+  if s then return s end
+  local load = (_G.C_AddOns and C_AddOns.LoadAddOn) or _G.LoadAddOn
+  if not load then return nil, "this game cannot load addons on demand" end
+  local ok, loaded, reason = pcall(load, ARCHIVE_ADDON)
+  if not ok then return nil, tostring(loaded) end
+  s = Store()
+  if s then return s end
+  return nil, reason and tostring(reason) or "it is not installed"
+end
+
+function ns.ArchiveIsLoaded() return Store() ~= nil end
+
+-- Open (or close) the Archive window, loading the Archive addon first. Forever only for now.
+function ns.ToggleArchive()
+  local store, why = ns.LoadArchive()
+  if not store then
+    ns.Print("the Archive is not available (" .. tostring(why) .. "). Install the Blizzcord_Archive folder next to Blizzcord and make sure it is enabled in the addon list.")
+    return
+  end
+  if ns.ArchiveView then
+    ns.ArchiveView.Toggle()
+  else
+    ns.Print("the Archive loaded, but its window did not. Reinstall the Blizzcord_Archive folder.")
+  end
+end
+
+local function Blocks(lines)
+  local out, from = {}, 1
+  while from <= #lines do
+    out[#out + 1] = concat(lines, "\n", from, math.min(from + BLOCK - 1, #lines))
+    from = from + BLOCK
+  end
+  return out
+end
+
+-- Adds a batch to the Archive. All the new text is built first and only then put in place, so
+-- a batch is either all there or not there at all. Returns the lines added, or nil if the batch
+-- is not what it says it is.
+local function Apply(store, batch)
+  if store.batches[batch.id] then return 0 end
+  local fresh, added = {}, 0
+  for key, blocks in pairs(batch.lines) do
+    for _, block in ipairs(blocks) do
+      for line in block:gmatch("[^\n]+") do
+        local ts = LineTime(line)
+        if ts then
+          local day = date("%Y-%m-%d", ts)
+          local d = fresh[day]
+          if not d then d = {}; fresh[day] = d end
+          local t = d[key]
+          if not t then t = {}; d[key] = t end
+          t[#t + 1] = line
+          added = added + 1
+        end
+      end
+    end
+  end
+  if added ~= batch.n then return nil end
+  local built = {}
+  for day, byKey in pairs(fresh) do
+    local into = store.days[day]
+    local row = {}
+    for key, t in pairs(byKey) do
+      local old = into and into[key]
+      row[key] = old and (old .. "\n" .. concat(t, "\n")) or concat(t, "\n")
+    end
+    built[day] = row
+  end
+  -- in place
+  for day, row in pairs(built) do
+    local into = store.days[day]
+    if not into then into = {}; store.days[day] = into end
+    for key, text in pairs(row) do into[key] = text end
+  end
+  for key, meta in pairs(batch.meta or {}) do
+    local m = store.convs[key] or {}
+    m.label, m.who, m.battleTag, m.idx = meta.label, meta.who, meta.battleTag, meta.idx
+    store.convs[key] = m
+  end
+  store.batches[batch.id] = added
+  return added
+end
+
+-- Called at logout and /reload, before the lines are packed. Anything that goes wrong leaves
+-- every line where it was.
+function ns.ArchiveRotate(now)
+  if not (ns.IS_FOREVER and ns.cfg.archiveRotate ~= false) then return end
+  local a = Arch()
+  local cutoff = (now or time()) - KEEP_SECONDS
+
+  -- what would move; nothing is changed yet
+  local plan, total = {}, 0
+  for key, c in pairs(a.convs) do
+    local all, old, keep = {}, {}, {}
+    EachLine(c, function(line) all[#all + 1] = line end)
+    local newest = #all - KEEP_LINES            -- lines after this place always stay
+    for i = 1, #all do
+      local ts = LineTime(all[i])
+      if ts and ts < cutoff and i <= newest then old[#old + 1] = all[i] else keep[#keep + 1] = all[i] end
+    end
+    if #old > 0 then
+      plan[key] = { old = old, keep = keep }
+      total = total + #old
+    end
+  end
+  if type(a.pending) ~= "table" then a.pending = nil end
+  if total == 0 and not a.pending then return end
+
+  local store = ns.LoadArchive()
+  if not store then return end                      -- not installed or not enabled: everything stays
+
+  -- the batches from earlier: seen in the Archive now (let go), or added again
+  if a.pending then
+    local still = {}
+    for _, batch in ipairs(a.pending) do
+      if not store.batches[batch.id] then
+        Apply(store, batch)                     -- put back (or, if it will not go, kept as it is)
+        still[#still + 1] = batch
+      end
+    end
+    a.pending = #still > 0 and still or nil
+  end
+
+  if total == 0 then return end
+  local batch = { id = format("%d-%d", time(), math.random(1, 999999)), n = total, meta = {}, lines = {} }
+  for key, p in pairs(plan) do
+    local c = a.convs[key]
+    batch.lines[key] = Blocks(p.old)
+    batch.meta[key] = { label = c.label, who = c.who, battleTag = c.battleTag, idx = c.idx }
+  end
+  if not Apply(store, batch) then return end        -- the Archive was not changed
+
+  -- it is there: only now does this side let go of the old lines (the batch stays as pending)
+  for key, p in pairs(plan) do
+    local c = a.convs[key]
+    c.log, c.blocks = p.keep, nil               -- the conversation itself (its tab, its name) stays
+  end
+  a.pending = a.pending or {}
+  a.pending[#a.pending + 1] = batch
+  a.archivedLines = (a.archivedLines or 0) + total
+end
+
+-- Erase this character's saved chat (and its reactions), the Archive too. Only ever done at a
+-- real logout, and only when "Clear saved chat when I log out" is switched on (Settings > Chat;
+-- off by default).
 function ns.ArchiveWipe()
   local a = Arch()
   a.convs = {}
   a.reactions = nil
+  a.pending, a.archivedLines = nil, nil
+  local store = ns.LoadArchive()
+  if store then store.days, store.convs, store.batches = {}, {}, {} end
 end
 
 -- The game says PLAYER_LOGOUT for /reload too: notice a reload so it never counts.
@@ -476,7 +676,6 @@ if _G.hooksecurefunc then
   if _G.ReloadUI then pcall(hooksecurefunc, "ReloadUI", NoteReload) end
   if _G.C_UI and C_UI.Reload then pcall(hooksecurefunc, C_UI, "Reload", NoteReload) end
 end
-function ns.WillClearOnLogout() return ns.cfg.clearOnLogout and not reloading end
 
 local saver = CreateFrame("Frame")
 saver:RegisterEvent("PLAYER_LOGOUT")        -- also fires on /reload
@@ -484,6 +683,7 @@ saver:SetScript("OnEvent", function()
   if ns.cfg.clearOnLogout and not reloading then
     ns.Safe(ns.ArchiveWipe)
   else
+    ns.Safe(ns.ArchiveRotate, time())
     ns.Safe(ns.ArchivePack)
   end
 end)

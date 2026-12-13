@@ -15,7 +15,7 @@
 
 local _, ns = ...
 local issecret = ns.issecret
-local format, lower, floor = string.format, string.lower, math.floor
+local format, lower = string.format, string.lower
 
 ns.convs = {}
 ns.myName = nil
@@ -23,6 +23,7 @@ ns.myNameLower = nil
 ns.myClass = nil
 
 local MAX_HISTORY = 300
+local TRIM_SLACK = 20
 local whisperSeq = 0
 
 -- ---------------------------------------------------------------------------
@@ -646,8 +647,21 @@ local function WordCount(s)
   return n
 end
 
-local rawLog = {}
-ns.rawLog = rawLog
+-- The last few player lines as they were read, for /blizzcord names. Six tables reused in a
+-- ring: nothing is built or formatted for a line until someone asks to see them.
+local RAW = 6
+local rawRing, rawAt, rawCount = {}, 0, 0
+for i = 1, RAW do rawRing[i] = {} end
+
+function ns.RawLines()
+  local out = {}
+  for i = rawCount, 1, -1 do
+    local e = rawRing[(rawAt - i) % RAW + 1]
+    out[#out + 1] = format("%s | target=%s | label=%s | arg2=%s | guid=%s/%s | chosen=%s", e[1],
+      tostring(e[2]), tostring(e[3]), tostring(e[4]), tostring(e[5]), tostring(e[6]), tostring(e[7]))
+  end
+  return out
+end
 
 -- The best full display name for the sender of a line.
 -- WoW Forever: "First Last" (no realms). The player link's label, the link target,
@@ -683,9 +697,10 @@ local function ResolveName(target, label, args, guid, etype)
     best = label:match("^([^-]+)") or label
   end
   if etype then
-    rawLog[#rawLog + 1] = format("%s | target=%s | label=%s | arg2=%s | guid=%s/%s | chosen=%s", etype,
-      tostring(target), tostring(label), tostring(ArgString(args, 2)), tostring(guidName), tostring(guidRealm), tostring(best))
-    if #rawLog > 6 then table.remove(rawLog, 1) end
+    rawAt = rawAt % RAW + 1
+    local e = rawRing[rawAt]
+    e[1], e[2], e[3], e[4], e[5], e[6], e[7] = etype, target, label, ArgString(args, 2), guidName, guidRealm, best
+    if rawCount < RAW then rawCount = rawCount + 1 end
   end
   return best, classFile
 end
@@ -721,11 +736,18 @@ function ns.LevelOf(name)
   return levelByName[lower(name)]
 end
 
+-- The mouse passing over the same player again (it fires several times a second) is not
+-- worth building their name for each time.
+local lastGuid, lastLevel
 function ns.NoteUnit(unit)
   if not (UnitExists and UnitExists(unit) and UnitIsPlayer and UnitIsPlayer(unit)) then return end
-  local full = ns.UnitFull(unit)
   local level = UnitLevel and UnitLevel(unit)
-  ns.NoteLevel(full, level)
+  local guid = UnitGUID and UnitGUID(unit)
+  if type(guid) ~= "string" or issecret(guid) then guid = nil end
+  if type(level) ~= "number" or issecret(level) then level = nil end
+  if guid and level and guid == lastGuid and level == lastLevel then return end
+  lastGuid, lastLevel = guid, level
+  ns.NoteLevel(ns.UnitFull(unit), level)
 end
 
 local function LevelFromGUID(guid)
@@ -987,47 +1009,49 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
     end
   end
 
-  local rec = { ts = time(), r = r or 1, g = g or 1, b = b or 1, text = msg, cat = cat, etype = etype, old = backfill, convKey = conv.key }
-
-  if not plain then
-    rec.secret = true
-    rec.kind = "line"
+  -- A record is a table of up to 16 fields, which is what one allocation holds. A player's
+  -- message names every field it can have up front, so it never grows; it carries no colour
+  -- of its own (it is drawn in its chat type's colour). Anything else keeps the line's.
+  local rec
+  if target and body and sender then
+    rec = { ts = time(), text = msg, etype = etype, old = backfill or nil, convKey = conv.key,
+      kind = "speech", body = body, author = sender, link = target,
+      class = nil, level = nil, mine = nil, mention = nil, byName = nil, byWord = nil }
   else
-    rec.kind = "line"
-    if target and body and sender then
-      rec.kind = "speech"
-      rec.body = body
-      if etype == "WHISPER_INFORM" or etype == "BN_WHISPER_INFORM" then
+    rec = { ts = time(), r = r or 1, g = g or 1, b = b or 1, text = msg, etype = etype, old = backfill or nil,
+      convKey = conv.key, kind = "line", secret = (not plain) or nil }
+  end
+
+  if rec.kind == "speech" then
+    if etype == "WHISPER_INFORM" or etype == "BN_WHISPER_INFORM" then
+      rec.mine = true
+      rec.author = ns.myName or sender
+      rec.link = nil
+      rec.class = ns.myClass
+    else
+      local class = senderClass or classByName[sender]
+      if senderClass then classByName[sender] = senderClass end
+      rec.class = class
+      local full = ns.LinkName(target)
+      local realm = full and full:match("%-(.+)$")     -- a namesake on another realm is not us
+      local mine = _G.GetNormalizedRealmName and GetNormalizedRealmName()
+      if ns.myName and (sender == ns.myName or sender == ns.myFirst) and not (realm and mine and realm ~= mine) then
         rec.mine = true
-        rec.author = ns.myName or sender
-        rec.class = ns.myClass
-      else
-        rec.author = sender
-        rec.link = target
-        local class = senderClass or classByName[sender]
-        if senderClass then classByName[sender] = senderClass end
-        rec.class = class
-        local full = ns.LinkName(target)
-        local realm = full and full:match("%-(.+)$")     -- a namesake on another realm is not us
-        local mine = _G.GetNormalizedRealmName and GetNormalizedRealmName()
-        if ns.myName and (sender == ns.myName or sender == ns.myFirst) and not (realm and mine and realm ~= mine) then
-          rec.mine = true
-          rec.link = nil
-          rec.author = ns.myName
-          rec.class = rec.class or ns.myClass
-        end
+        rec.link = nil
+        rec.author = ns.myName
+        rec.class = rec.class or ns.myClass
       end
-      local seenLevel = LevelFromGUID(ArgString(args, 12))
-      if seenLevel then ns.NoteLevel(rec.author, seenLevel) end
-      rec.level = ns.LevelOf(rec.author)
-      -- mention detection (first name or full name; not for our own lines or old backfilled ones)
-      if not rec.mine and not backfill and cat ~= "whisper" then
-        if ns.myNameLower and #ns.myNameLower >= 3 and lower(body):find(ns.myNameLower, 1, true) then
-          rec.mention, rec.byName = true, true
-        end
-        if HasAlertWord(body) then
-          rec.mention, rec.byWord = true, true
-        end
+    end
+    local seenLevel = LevelFromGUID(ArgString(args, 12))
+    if seenLevel then ns.NoteLevel(rec.author, seenLevel) end
+    rec.level = ns.LevelOf(rec.author)
+    -- mention detection (first name or full name; not for our own lines or old backfilled ones)
+    if not rec.mine and not backfill and cat ~= "whisper" then
+      if ns.myNameLower and #ns.myNameLower >= 3 and lower(body):find(ns.myNameLower, 1, true) then
+        rec.mention, rec.byName = true, true
+      end
+      if HasAlertWord(body) then
+        rec.mention, rec.byWord = true, true
       end
     end
   end
@@ -1056,9 +1080,10 @@ function ns.AddRecord(conv, rec)
   local h = conv.history
   h[#h + 1] = rec
   if ns.ArchiveAdd then ns.ArchiveAdd(conv, rec) end   -- permanent copy (never trimmed)
-  -- Only the in-memory window is trimmed, for speed; the archive keeps everything.
+  -- Only the in-memory window is trimmed; the archive keeps everything. A little slack means
+  -- the shift is done once per TRIM_SLACK lines, not for every one.
   local old = #h
-  if old > MAX_HISTORY + 60 then
+  if old > MAX_HISTORY + TRIM_SLACK then
     local drop = old - MAX_HISTORY
     local new = old - drop
     for i = 1, new do h[i] = h[i + drop] end

@@ -2,10 +2,10 @@
 -- Namespace, hardcoded defaults (SavedVariables are only a bonus: this client
 -- reads them back unreliably, so every default lives in code), small helpers.
 
-local ADDON, ns = ...
+local _, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.4.0"
+ns.VERSION = "1.5.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
@@ -15,6 +15,7 @@ ns.DEFAULTS = {
   shape        = "round",     -- the window's look: round (always, in the game) | square (tests only)
   scale        = 1,           -- window size, 0.7 to 1.5
   clearOnLogout = false,      -- erase the saved chat each time you log out (never on /reload)
+  archiveRotate = true,       -- Forever: chat older than a day moves into the Archive addon at logout
   separator    = "gap",       -- between speakers: none | line | gap | name | bar
   rail         = true,        -- channel list expanded
   members      = false,       -- member panel shown

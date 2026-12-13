@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.0
+- New (WoW Forever): the Archive. When you log out, chat older than a day moves into a separate addon,
+  Blizzcord_Archive, that only loads when you open it, so Blizzcord itself stays light (about a quarter
+  less memory with a long history). The last day and a few lines of each chat stay in Blizzcord. Open the
+  Archive from the calendar button in the title bar or with /bc archive: pick a day on a monthly calendar,
+  choose which chats to read, search all of it, click a result to read around it, and copy what is listed.
+  Nothing is ever deleted, and if the Archive addon is missing or disabled nothing moves. Switch it off in
+  Settings > Chat.
+- New: Blizzcord tells you when a newer version is out. Copies of Blizzcord tell each other their version,
+  out of sight, through your guild and group; when one is newer than yours you get a line in chat at every
+  login until you update.
+- Changed: the input line shows only the first name when you whisper, and only the short channel name
+  when you write to a channel, and starts at the far left so the text has the room.
+- Changed: the unread count on the left list is a rounded badge instead of a square one.
+- Changed: no more "loaded" message at startup.
+
 ## 1.4.0
 - New: an Idle tab in Settings. When idle the window can fade (the whole window, text included), fold the
   channel list, or minimize the way instance mode does. Set it to wait anything from 2 seconds to 5

@@ -12,7 +12,7 @@ local function Build()
   C.frame = f
   f:SetSize(520, 340)
   f:SetPoint("CENTER")
-  f:SetFrameStrata("DIALOG")
+  f:SetFrameStrata("FULLSCREEN_DIALOG")      -- above the Archive window, which it can be opened from
   f:SetClampedToScreen(true)
   f:SetMovable(true)
   f:EnableMouse(true)
@@ -23,7 +23,7 @@ local function Build()
 
   local bg = f:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
-  ns.RegTex(bg, "panel")
+  ns.RegTex(bg, "solid")                         -- fully opaque, so nothing shows through
   ns.AddWash(f, 1, 0.85)
   for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
                        { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do

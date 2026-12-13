@@ -303,7 +303,8 @@ local SOFT_F = 52 / 128              -- the part of the picture that is each cor
 local SOFT_MID = { 0.45, 0.55 }      -- somewhere in the plain middle of it
 local SOFT_COLS = { { 0, SOFT_F }, SOFT_MID, { 1 - SOFT_F, 1 } }
 
-local function Soft(parent, layer, sub, radius)
+-- own: a shape with a colour of its own, which the theme does not recolour (the count badge).
+local function Soft(parent, layer, sub, radius, own)
   local set = { on = false, radius = radius or 5 }
   for i = 1, 9 do
     local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 3)
@@ -314,7 +315,7 @@ local function Soft(parent, layer, sub, radius)
   function set:SetColor(r, g, b, a)
     for i = 1, 9 do self[i]:SetVertexColor(r, g, b, a) end
   end
-  softTargets[#softTargets + 1] = set
+  if not own then softTargets[#softTargets + 1] = set end
   return set
 end
 
@@ -362,6 +363,31 @@ local function HideSoft(set)
 end
 ns.Soft, ns.PlaceSoft, ns.HideSoft = Soft, PlaceSoft, HideSoft
 
+-- The unread count's badge: a small rounded pill on the right of a row. It answers to the
+-- calls of a plain texture (SetColorTexture, Show, Hide), and `anchor` is what the number is
+-- centred on. Fit widens it for a longer number ("99+").
+local BADGE_W, BADGE_H = 16, 13
+local function Badge(parent)
+  local anchor = parent:CreateTexture(nil, "ARTWORK")
+  anchor:SetSize(BADGE_W, BADGE_H)
+  anchor:SetPoint("RIGHT", -5, 0)
+  local shape = Soft(parent, "ARTWORK", 0, 6, true)
+  local b = { anchor = anchor, shape = shape, w = BADGE_W }
+  local function place() PlaceSoft(shape, anchor, 0, 0, b.w, BADGE_H) end
+  function b:SetColorTexture(r, g, bl, a) shape:SetColor(r, g, bl, a or 1) end
+  function b:Show() place() end
+  function b:Hide() HideSoft(shape) end
+  function b:IsShown() return shape.on end
+  function b:Fit(fs)
+    local w = max(BADGE_W, floor((fs:GetStringWidth() or 0) + 7.5))
+    if w == self.w then return end
+    self.w = w
+    anchor:SetWidth(w)
+    if shape.on then place() end
+  end
+  return b
+end
+
 -- A pull-out button: a smooth rounded shape. `side` is where its corners are round:
 -- "left", "right", "top", "bottom" (away from what it is joined to) or "all".
 -- tab.flat: flat pieces from the square look, switched off when the window is rounded.
@@ -380,6 +406,7 @@ local function ShapeTab(tab, side)
   end
 end
 ns.ShapeTab = ShapeTab
+local JUMP_ALPHA = 0.72                 -- the "Jump to present" pill
 
 -- Every tooltip for something in the window appears in one place: beside the window, at its
 -- top, on the right (on the left when there is no room), so it never covers the chat.
@@ -499,16 +526,6 @@ ns.GoldName = GoldName
 
 local MENTION_BAR = "|TInterface\\Buttons\\WHITE8X8:12:2:0:0:8:8:0:8:0:8:255:211:77|t "
 local INDENT = "   "
-
-local function NameString(rec, th)
-  local icon = ns.ClassIcon(rec.class, 14)
-  if icon ~= "" then icon = icon .. " " end
-  local col = ns.ClassHex(rec.class) or th.text
-  if rec.link then
-    return format("%s|cff%s|H%s|h%s|h|r", icon, col, rec.link, rec.author)
-  end
-  return format("%s|cff%s%s|r", icon, col, rec.author)
-end
 
 -- Grouped layout header: icon, time, (level), first name, last name.
 local function HeaderString(rec, th, oneLine, gap)
@@ -1183,11 +1200,9 @@ local function GetRow(i)
   row.tag = RailFS(row, 12, "dim")
   row.tag:SetPoint("CENTER", 0, 0)
   row.tag:SetJustifyH("CENTER")
-  row.badgeBg = row:CreateTexture(nil, "ARTWORK")
-  row.badgeBg:SetSize(16, 13)
-  row.badgeBg:SetPoint("RIGHT", -5, 0)
+  row.badgeBg = Badge(row)
   row.badge = RailFS(row, 10, "text", "OUTLINE")
-  row.badge:SetPoint("CENTER", row.badgeBg, "CENTER", 0, 0)
+  row.badge:SetPoint("CENTER", row.badgeBg.anchor, "CENTER", 0, 0)
   row.badge:SetJustifyH("CENTER")
   row.dot = row:CreateTexture(nil, "ARTWORK")
   row.dot:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
@@ -1258,11 +1273,9 @@ local function GetHeader(i)
   b.arrow:SetSize(8, 8)
   b.label = RailFS(b, 9, "faint", "")
   b.label:SetPoint("TOPLEFT", 22, -3)
-  b.badgeBg = b:CreateTexture(nil, "ARTWORK")
-  b.badgeBg:SetSize(16, 13)
-  b.badgeBg:SetPoint("RIGHT", -5, 0)
+  b.badgeBg = Badge(b)
   b.badge = RailFS(b, 10, "text", "OUTLINE")
-  b.badge:SetPoint("CENTER", b.badgeBg, "CENTER", 0, 0)
+  b.badge:SetPoint("CENTER", b.badgeBg.anchor, "CENTER", 0, 0)
   b.badge:SetJustifyH("CENTER")
   b.dot = b:CreateTexture(nil, "ARTWORK")
   b.dot:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
@@ -1321,6 +1334,7 @@ local function FillHeader(b, it)
     b.badgeBg:SetColorTexture(rr, rg, rb, 1)
     b.badgeBg:Show()
     b.badge:SetText(it.mention > 99 and "99+" or it.mention)
+    b.badgeBg:Fit(b.badge)
     b.badge:SetTextColor(1, 1, 1)
     b.badge:Show()
   elseif it.unread > 0 then
@@ -1423,6 +1437,7 @@ local function FillRow(row, conv)
       row.badgeBg:SetColorTexture(rr, rg, rb, 1)
       row.badgeBg:Show()
       row.badge:SetText(conv.mention > 99 and "99+" or conv.mention)
+      row.badgeBg:Fit(row.badge)
       row.badge:SetTextColor(1, 1, 1)
       row.badge:Show()
     elseif conv.unread > 0 then
@@ -1481,16 +1496,18 @@ local function Position(c)
 end
 
 -- Conversations of one group in the order shown (the user's order first).
+local function ByPosition(a, b)
+  local pa, pb = Position(a), Position(b)
+  if pa ~= pb then return pa < pb end
+  return a.key < b.key
+end
+
 function ns.GroupList(group, includeHidden)
   local list = {}
   for _, c in pairs(ns.convs) do
     if c.group == group and (includeHidden or not cfg.hidden[c.key]) then list[#list + 1] = c end
   end
-  table.sort(list, function(a, b)
-    local pa, pb = Position(a), Position(b)
-    if pa ~= pb then return pa < pb end
-    return a.key < b.key
-  end)
+  table.sort(list, ByPosition)
   return list
 end
 
@@ -1587,14 +1604,36 @@ local function OpenAmount(group, shut)
   return shut and 1 - p or p
 end
 
+-- The list is rebuilt often (every message, and every frame while a category folds), so the
+-- tables it works with are kept and reused rather than made again each time.
+local railItems, itemPool = {}, {}
+
 function ns.RefreshRail()
   if not W.rail then return end
-  W.firsts = {}
+  local firsts = W.firsts
+  if firsts then wipe(firsts) else firsts = {}; W.firsts = firsts end
   for _, c in pairs(ns.convs) do
     local first = not cfg.hidden[c.key] and FirstName(c)
-    if first then W.firsts[first:lower()] = (W.firsts[first:lower()] or 0) + 1 end
+    if first then
+      first = first:lower()
+      firsts[first] = (firsts[first] or 0) + 1
+    end
   end
-  local items, listed, total = {}, {}, 4
+  local items, listed, total, used = railItems, {}, 4, 0
+  for i = #items, 1, -1 do items[i] = nil end
+  for i = 1, #itemPool do                    -- let go of last time's rows (a closed whisper must not be held)
+    local it = itemPool[i]
+    it.conv, it.header, it.shut, it.mention, it.unread = nil, nil, nil, nil, nil
+  end
+  local function Item()
+    used = used + 1
+    local it = itemPool[used]
+    if not it then
+      it = {}
+      itemPool[used] = it
+    end
+    return it
+  end
   local function add(item, height, size)
     item.size, item.h = size, height * size
     items[#items + 1] = item
@@ -1607,14 +1646,19 @@ function ns.RefreshRail()
       local open = OpenAmount(g, shut)
       local header
       if W.railWide or open < 1 then
-        header = { header = g, shut = shut, mention = 0, unread = 0 }
+        header = Item()
+        header.header, header.shut, header.mention, header.unread = g, shut, 0, 0
         add(header, GROUP_H, W.railWide and 1 or 1 - open)     -- narrow list: the arrow comes and goes
       end
       for _, c in ipairs(list) do
         listed[#listed + 1] = c
         -- what you are reading stays in view even when its category is folded
         local stays = W.selected[c.key]
-        if stays or open > 0 then add({ conv = c }, ROW_H, stays and 1 or open) end
+        if stays or open > 0 then
+          local it = Item()
+          it.conv = c
+          add(it, ROW_H, stays and 1 or open)
+        end
         if shut and not stays then
           header.mention, header.unread = header.mention + c.mention, header.unread + c.unread
         end
@@ -2596,6 +2640,7 @@ local EB_PARTS = { "Left", "Mid", "Right", "FocusLeft", "FocusMid", "FocusRight"
 -- The input line fills the room under the chat, less a button for emotes at its end.
 -- Set to Rounded it is a taller pill.
 local EMOJI_W = 28
+local HEAD_X = 3            -- how far from the left edge of the box the input line's header starts
 local function SeatEditBox(eb)
   local l, t, r = 8, 2, 18 + EMOJI_W
   if cfg.inputStyle == "pill" then l, t, r = 18, 7, 16 + EMOJI_W end
@@ -2609,12 +2654,65 @@ local function SeatEditBox(eb)
   eb:SetPoint("BOTTOMRIGHT", W.comp, "BOTTOMRIGHT", -r, t)
   local head = eb.header or (eb.GetName and _G[eb:GetName() .. "Header"])
   if head and head.GetPoint and head.SetPoint then
-    local _, _, _, x = head:GetPoint()
     head:ClearAllPoints()
-    head:SetPoint("TOPLEFT", eb, "TOPLEFT", x or 15, 1)    -- a hair above the text line, which sits a little low in the box
+    head:SetPoint("TOPLEFT", eb, "TOPLEFT", HEAD_X, 1)    -- a hair above the text line, which sits a little low in the box
   end
 end
 
+-- The game heads the input line with where it goes: "Tell Falco Shadowborne:", "2. Trade - City:".
+-- There is little room on the line, so a whisper shows the first name and a channel its short
+-- name, and the header sits at the very left of the box with the typed text right after it.
+-- The game fits the header to its text once; when the text is changed here the header is fitted
+-- again (its width, the colon after it, and how far in the typed text starts).
+do
+  local function HeaderText(eb)
+    local typ = eb:GetAttribute("chatType")
+    if typ == "WHISPER" or typ == "BN_WHISPER" then
+      local who = eb:GetAttribute("tellTarget")
+      if type(who) ~= "string" or who == "" or ns.issecret(who) or who:find("|", 1, true) then return nil end
+      who = who:gsub("#%d+$", "")                         -- a Battle.net tag without its number
+      local at = (ns.SEP ~= "" and who:find(ns.SEP, 1, true)) or who:find(" ", 1, true)
+      if at and at > 1 then who = who:sub(1, at - 1) end
+      local fmt = _G["CHAT_" .. typ .. "_SEND"]
+      if type(fmt) ~= "string" or not fmt:find("%s", 1, true) then fmt = "To %s:" end
+      local ok, text = pcall(string.format, fmt, who)
+      return ok and text or (who .. ":")
+    elseif typ == "CHANNEL" then
+      local target = eb:GetAttribute("channelTarget")
+      if type(target) == "string" and tonumber(target) then target = tonumber(target) end
+      if not ((type(target) == "number" and target > 0) or (type(target) == "string" and target ~= "")) then return nil end
+      local ok, _, name = pcall(GetChannelName, target)
+      if not ok or type(name) ~= "string" or name == "" or ns.issecret(name) then return nil end
+      return ns.ShortChannelName(ns.ChannelLabel(name)) .. ":"
+    end
+    return nil
+  end
+
+  function ns.ShortHeader(eb)
+    local head = eb.header or (eb.GetName and _G[eb:GetName() .. "Header"])
+    if not (head and head.SetText and head.GetStringWidth) then return end
+    local suffix = eb.headerSuffix or (eb.GetName and _G[eb:GetName() .. "HeaderSuffix"])
+    local suffixShown = suffix and suffix.IsShown and suffix:IsShown()
+    local text = HeaderText(eb)
+    if text then
+      -- the game may draw the colon itself, as a separate piece after the header
+      local mark = suffixShown and suffix:GetText()
+      if type(mark) == "string" and not ns.issecret(mark) and mark:find("^%s*:") then text = text:gsub(":%s*$", "") end
+      head:SetText(text)
+    end
+    head:SetJustifyH("LEFT")
+    local w = math.ceil(head:GetStringWidth() or 0)
+    head:SetWidth(max(1, w))
+    local extra = 0
+    if suffixShown then
+      suffix:ClearAllPoints()
+      suffix:SetPoint("LEFT", head, "RIGHT", 0, 0)
+      extra = math.ceil(suffix:GetStringWidth() or 0)
+    end
+    local _, r, t, b = eb:GetTextInsets()
+    eb:SetTextInsets(HEAD_X + w + extra + 3, r, t, b)
+  end
+end
 function ns.SeatEditBoxes()
   for i = 1, WindowCount() do
     local eb = _G["ChatFrame" .. i .. "EditBox"]
@@ -2662,6 +2760,19 @@ function ns.SetupEditBoxes()
         if eb.SetMultiLine and not (eb.IsMultiLine and eb:IsMultiLine()) then eb:SetMultiLine(true) end
       end)
       if ns.HookRecall then ns.Safe(ns.HookRecall, eb) end
+      -- shorter headers on the input line (see ns.ShortHeader), whenever the game rewrites one
+      if not eb.bzHead then
+        eb.bzHead = true
+        local after = function(self) ns.Safe(ns.ShortHeader, self) end
+        if _G.hooksecurefunc then
+          if eb.UpdateHeader then pcall(hooksecurefunc, eb, "UpdateHeader", after) end
+          if not W.headHooked and _G.ChatEdit_UpdateHeader then
+            W.headHooked = true
+            pcall(hooksecurefunc, "ChatEdit_UpdateHeader", after)
+          end
+        end
+        ns.Safe(ns.ShortHeader, eb)
+      end
       -- the input line grows while what is typed wraps (see ns.GrowComposer)
       if eb.HookScript and not eb.bzGrow then
         eb.bzGrow = true
@@ -3162,6 +3273,7 @@ local function Tick(self, dt)
   if W.smf:IsShown() then
     local scrolled = (W.smf:GetScrollOffset() or 0) > 0
     W.jump:SetShown(scrolled and not W.idle and not W.slide)
+    if W.jump:IsShown() then ShapeTab(W.jump, "all") end
     local above = NewAbove() and not W.idle and not W.slide
     if above then W.newFs:SetText(format("^  %d new  ^", W.newCount)) end
     W.newBtn:SetShown(above)
@@ -3184,15 +3296,16 @@ function ns.ApplyTheme()
   ns.ClearIconCache()
   ApplyColors()
   local th = ns.Theme()
-  W.jumpBg:SetColorTexture(H(th.accent))
-  W.jumpBg:SetAlpha(0.85)
+  do local r, g, b = H(th.accent); W.jumpShape:SetColor(r, g, b, JUMP_ALPHA) end
   W.newBg:SetColorTexture(H(th.red))
   W.gearTex:SetVertexColor(H(th.dim))
   W.copyTex:SetVertexColor(H(th.dim))
+  if W.archTex then W.archTex:SetVertexColor(H(th.dim)) end
   W.railTab.arrow:SetVertexColor(H(th.dim))
   PlaceDrawer()                                   -- the side tabs' arrows
   if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
   ns.SearchRefresh()
+  if ns.ArchiveView then ns.ArchiveView.Refresh() end
   if ns.RefreshSettings then ns.RefreshSettings() end
   for _, t in ipairs(W.toasts) do ToastColors(t) end
   W.placeholder:SetTextColor(H(th.faint))
@@ -3456,8 +3569,16 @@ function ns.BuildWindow()
   local copy
   copy, W.copyTex = IconButton("copy.tga", 12, "Copy chat text", function() ns.ToggleCopy() end)
   copy:SetPoint("RIGHT", W.btnMin, "LEFT", -2, 0)
+  local before = copy
+  if ns.IS_FOREVER then
+    -- the Archive: chat older than a day lives in its own addon, opened from here
+    local arch
+    arch, W.archTex = IconButton("archive.tga", 14, "Archive: older chat by day, with search", function() ns.ToggleArchive() end)
+    arch:SetPoint("RIGHT", copy, "LEFT", -2, 0)
+    before = arch
+  end
   W.btnSettings, W.gearTex = IconButton("gear.tga", 13, "Settings", function() ns.ToggleSettings() end)
-  W.btnSettings:SetPoint("RIGHT", copy, "LEFT", -2, 0)
+  W.btnSettings:SetPoint("RIGHT", before, "LEFT", -2, 0)
 
   W.title = FS(head, 13, "text", "")
   W.title:SetPoint("LEFT", head, "LEFT", 10, 0)
@@ -3719,8 +3840,10 @@ function ns.BuildWindow()
   jump:SetFrameLevel(smf:GetFrameLevel() + 5)
   jump:SetSize(150, 18)
   jump:SetPoint("BOTTOM", smf, "BOTTOM", 0, 4)
-  W.jumpBg = jump:CreateTexture(nil, "BACKGROUND")
-  W.jumpBg:SetAllPoints()
+  -- a rounded pill in the accent colour, a little see-through (not one of the tabs' colours)
+  W.jumpShape = Soft(jump, "BACKGROUND", 3, 8)
+  softTargets[#softTargets] = nil
+  jump.shape, jump.flat = W.jumpShape, {}
   local jfs = FS(jump, 11, "onAccent", "")     -- readable on the accent-coloured button
   jfs:SetPoint("CENTER")
   jfs:SetJustifyH("CENTER")
@@ -3756,12 +3879,12 @@ function ns.BuildWindow()
   ApplyComposer()
   ApplyLook()
   LayoutSMF()
-  W.jumpBg:SetColorTexture(H(ns.Theme().accent))
-  W.jumpBg:SetAlpha(0.85)
+  do local r, g, b = H(ns.Theme().accent); W.jumpShape:SetColor(r, g, b, JUMP_ALPHA) end
   W.newBg:SetColorTexture(H(ns.Theme().red))
   W.placeholder:SetTextColor(H(ns.Theme().faint))
   W.gearTex:SetVertexColor(H(ns.Theme().dim))
   W.copyTex:SetVertexColor(H(ns.Theme().dim))
+  if W.archTex then W.archTex:SetVertexColor(H(ns.Theme().dim)) end
   if cfg.minimized then ns.SetMinimized(true, false) end
   ns.ApplyLock()
   PlaceDrawer()
