@@ -1,6 +1,8 @@
 # Blizzcord
 
-A Discord-style chat window for **World of Warcraft**: Forever and Retail.
+A **Discord-style chat addon** for **World of Warcraft**: Forever and Retail. Blizzcord is a modern chat window and chat replacement: guild chat, party and raid chat, say, yell, trade, general and other channels, whispers (private messages) and Battle.net messages, all in one clean window with a channel list like a Discord server.
+
+Channel and whisper tabs, ten themes, notifications for mentions and whispers, a copy window for chat text, message reactions, chat filters, and a searchable chat history and archive, so you can find what was said in guild chat last week.
 
 > **Disclaimer:** Blizzcord is an unofficial, fan-made addon. It was not created by, and is not
 > affiliated with, endorsed by or sponsored by Blizzard Entertainment, Inc. or Discord Inc. in any way.
