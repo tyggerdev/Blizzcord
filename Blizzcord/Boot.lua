@@ -22,6 +22,14 @@ local function InstanceKind()
   return inside and KINDS[kind] or nil
 end
 
+-- Being in a group counts as well, wherever you are, when it is switched on in the settings:
+-- "group" is a party, "raidgroup" a raid group.
+local function GroupKind()
+  if IsInRaid and IsInRaid() then return "raidgroup" end
+  if IsInGroup and IsInGroup() then return "group" end
+  return nil
+end
+
 local function LeaveInstance()
   local was = W.inst
   if not was then return end
@@ -47,6 +55,10 @@ function ns.UpdateInstance(changed, travelled)
   if travelled then testKind = nil end
   local kind = cfg.instMode and InstanceKind()
   local want = kind and cfg.instKinds[kind]
+  if cfg.instMode and not want and not testKind then
+    local grouped = GroupKind()
+    want = grouped and cfg.instKinds[grouped]
+  end
   if W.inst and (changed or not want) then LeaveInstance() end
   if want and not W.inst then EnterInstance() end
 end
@@ -163,7 +175,10 @@ ev:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE" then
     ns.EnsureBaseline()
     ns.MaybeDefaultGuild()
-    if event == "GROUP_ROSTER_UPDATE" then pcall(ns.ScanGroup) end
+    if event == "GROUP_ROSTER_UPDATE" then
+      pcall(ns.ScanGroup)
+      if cfg.instMode and not loading then ns.Safe(ns.UpdateInstance) end   -- joined or left a group
+    end
     if W.membersShown then W.railDirty = true end
   elseif event == "GUILD_ROSTER_UPDATE" then
     pcall(ns.ScanGuild)
@@ -310,7 +325,7 @@ local function TestInstance(which)
     return
   end
   local kind
-  for _, k in ipairs({ "party", "raid", "pvp" }) do
+  for _, k in ipairs({ "party", "raid", "pvp", "group", "raidgroup" }) do
     if cfg.instKinds[k] then kind = k break end
   end
   if not kind then

@@ -142,7 +142,10 @@ end
 local function Tint()
   local th = ns.Theme()
   D.arrow:SetVertexColor(H(th.dim))
-  D.jumpArrow:SetVertexColor(H(th.onAccent))
+  D.jumpArrow:SetVertexColor(H(th.onFrost))
+  D.upArrow:SetVertexColor(H(th.onFrost))
+  ns.FrostAccent(D.jump)
+  ns.FrostAccent(D.up)
 end
 
 function ns.RenderTopDrawer()
@@ -258,7 +261,7 @@ function ns.PlaceTopDrawer()
   Tint()
   D.smf:SetShown(cur > TITLE_H + 14)
   handle:SetShown(not cfg.locked)
-  if cur <= TITLE_H + 14 then D.jump:Hide() end
+  if cur <= TITLE_H + 14 then D.jump:Hide(); D.up:Hide() end
   MarkRead()                       -- just rolled out
   if ns.ReflowToasts then ns.ReflowToasts() end
 end
@@ -312,7 +315,11 @@ function ns.TopDrawerTick(dt)
   elseif Direction() ~= D.dir then
     ns.PlaceTopDrawer()
   end
-  D.jump:SetShown(D.smf:IsShown() and (D.smf:GetScrollOffset() or 0) > 0 and not W.idle)
+  local hover = D.smf:IsShown() and ns.MouseOnChat(D.smf, D.jump, D.up)   -- pills show on mouseover only
+  D.jump:SetShown(hover and (D.smf:GetScrollOffset() or 0) > 0 and not W.idle)
+  if D.jump:IsShown() then ns.FrostPlace(D.jump, "all") end
+  D.up:SetShown(hover and ns.CanScrollUp(D.smf) and not W.idle)
+  if D.up:IsShown() then ns.FrostPlace(D.up, "all") end
 end
 
 -- ---------------------------------------------------------------------------
@@ -489,20 +496,31 @@ function ns.BuildTopDrawer()
   local jump = CreateFrame("Button", nil, win)
   D.jump = jump
   jump:SetFrameLevel(smf:GetFrameLevel() + 5)
-  jump:SetSize(18, 16)
-  jump:SetPoint("BOTTOMRIGHT", smf, "BOTTOMRIGHT", 0, 0)
-  local jbg = jump:CreateTexture(nil, "BACKGROUND")
-  jbg:SetAllPoints()
-  ns.RegTex(jbg, "accentfill")
+  jump:SetSize(22, 18)
+  jump:SetPoint("BOTTOMRIGHT", smf, "BOTTOMRIGHT", -1, 1)
+  ns.FrostMake(jump)                               -- the same frosted pill as the chat window's
   local jarrow = jump:CreateTexture(nil, "ARTWORK")
   jarrow:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
-  jarrow:SetSize(12, 12)
+  jarrow:SetSize(10, 10)
   jarrow:SetPoint("CENTER")
   jarrow:SetRotation(math.pi)
   D.jumpArrow = jarrow
   jump:SetScript("OnClick", function() smf:ScrollToBottom() end)
   jump:Hide()
 
-  D.open = cfg.topOpen
-  D.cur = (cfg.topDrawer and D.open) and Height() or 0
+  local up = CreateFrame("Button", nil, win)
+  D.up = up
+  up:SetFrameLevel(smf:GetFrameLevel() + 5)
+  up:SetSize(22, 18)
+  up:SetPoint("TOPRIGHT", smf, "TOPRIGHT", -1, -1)
+  ns.FrostMake(up)
+  local uarrow = up:CreateTexture(nil, "ARTWORK")
+  uarrow:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
+  uarrow:SetSize(10, 10)
+  uarrow:SetPoint("CENTER")
+  D.upArrow = uarrow
+  up:SetScript("OnClick", function() ns.ScrollUpClick(smf) end)
+  up:Hide()
+
+  D.open = cfg.topOpen  D.cur = (cfg.topDrawer and D.open) and Height() or 0
 end

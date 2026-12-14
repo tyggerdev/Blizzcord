@@ -406,7 +406,90 @@ local function ShapeTab(tab, side)
   end
 end
 ns.ShapeTab = ShapeTab
-local JUMP_ALPHA = 0.72                 -- the "Jump to present" pill
+
+-- The "new messages" pair and the "Jump to present" pill: frosted glass. A window cannot blur
+-- what is behind it, so the frost is faked: a pale base under a see-through colour, and a faint
+-- sheen over the top half. Always rounded, whatever the window's shape.
+local PILL_H = 20
+local function FrostMake(btn)
+  local f = {
+    edge = Soft(btn, "BACKGROUND", 1, 10, true),    -- the pale base, which shows as a rim
+    body = Soft(btn, "BACKGROUND", 2, 9, true),     -- the colour, one pixel in
+    gloss = btn:CreateTexture(nil, "BACKGROUND", nil, 3),
+  }
+  btn.frost = f
+  return f
+end
+
+-- side: which end is round ("left", "right", or "all").
+local function FrostPlace(btn, side)
+  local f = btn.frost
+  local w, h = btn:GetWidth() or 0, btn:GetHeight() or 0
+  local key = side .. w .. "x" .. h .. Pixel()
+  if f.key == key then return end
+  f.key = key
+  PlaceSoft(f.edge, btn, 0, 0, w, h, side)
+  PlaceSoft(f.body, btn, 1, 1, max(2, w - 2), max(2, h - 2), side)
+  local inL = (side == "right") and 2 or 8
+  local inR = (side == "left") and 2 or 8
+  f.gloss:ClearAllPoints()
+  f.gloss:SetPoint("TOPLEFT", btn, "TOPLEFT", inL, -2)
+  f.gloss:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", -inR, -floor(h * 0.45))
+end
+
+-- base: the pale colour under it (r, g, b, a); body: the colour; sheen: how bright the top is.
+local function FrostColor(btn, base, body, sheen)
+  local f = btn.frost
+  f.edge:SetColor(base[1], base[2], base[3], base[4])
+  f.body:SetColor(body[1], body[2], body[3], body[4])
+  f.gloss:SetColorTexture(1, 1, 1, sheen)
+end
+
+-- The accent colouring (the "new" half and the pills): a deep rim round a mostly opaque accent.
+local function FrostAccent(btn)
+  local th = ns.Theme()
+  local ar, ag, ab = H(th.accent)
+  FrostColor(btn, { ar * 0.25, ag * 0.25, ab * 0.25, 0.95 }, { ar, ag, ab, 0.86 }, 0.18)
+end
+ns.FrostMake, ns.FrostPlace, ns.FrostAccent = FrostMake, FrostPlace, FrostAccent
+
+-- Is the mouse on the chat (or on one of its pills)? The scroll arrows only show then.
+function ns.MouseOnChat(smf, ...)
+  if smf:IsMouseOver() then return true end
+  for i = 1, select("#", ...) do
+    local f = select(i, ...)
+    if f:IsMouseOver() then return true end
+  end
+  return false
+end
+
+-- Is there older chat above what is showing? (the "scroll up" arrows)
+function ns.CanScrollUp(smf)
+  local off = smf:GetScrollOffset() or 0
+  if smf.GetMaxScrollRange then
+    local ok, max = pcall(smf.GetMaxScrollRange, smf)
+    if ok and type(max) == "number" then return off < max end
+  end
+  local fits = floor((smf:GetHeight() or 0) / ((cfg.fontSize or 12) + 3))
+  return smf:GetNumMessages() - off > fits
+end
+
+-- A click pages up; with Shift it goes right to the oldest.
+function ns.ScrollUpClick(smf)
+  if IsShiftKeyDown and IsShiftKeyDown() then smf:ScrollToTop() else smf:PageUp() end
+end
+local function ApplyFrost()
+  local th = ns.Theme()
+  local ar, ag, ab = H(th.accent)
+  -- (mostly opaque: chat text behind a pill must not show through and fight its own text)
+  FrostAccent(W.jump)
+  FrostAccent(W.up)
+  FrostAccent(W.newGo)
+  FrostColor(W.newRead, { ar * 0.25, ag * 0.25, ab * 0.25, 0.95 }, { 0, 0, 0, 0.74 }, 0.08)
+  W.jumpTex:SetVertexColor(H(th.onFrost))
+  W.upTex:SetVertexColor(H(th.onFrost))
+  W.newTex:SetVertexColor(H(th.onFrost))
+end
 
 -- Every tooltip for something in the window appears in one place: beside the window, at its
 -- top, on the right (on the left when there is no room), so it never covers the chat.
@@ -2082,6 +2165,7 @@ function ns.SetMinimized(on, user, slide)
   if user and not (W.inst and W.inst.minimized ~= nil) then ns.Set("minimized", on) end
   W.btnMin.fs:SetText(on and "+" or "_")
   W.jump:Hide()
+  W.up:Hide()
   W.newBtn:Hide()
   if on then
     W.awayMarked = nil
@@ -3272,10 +3356,23 @@ local function Tick(self, dt)
 
   if W.smf:IsShown() then
     local scrolled = (W.smf:GetScrollOffset() or 0) > 0
-    W.jump:SetShown(scrolled and not W.idle and not W.slide)
-    if W.jump:IsShown() then ShapeTab(W.jump, "all") end
+    local hover = ns.MouseOnChat(W.smf, W.jump, W.up)     -- the scroll pills show on mouseover only
+    W.jump:SetShown(hover and scrolled and not W.idle and not W.slide)
+    if W.jump:IsShown() then FrostPlace(W.jump, "all") end
+    W.up:SetShown(hover and ns.CanScrollUp(W.smf) and not W.idle and not W.slide)
+    if W.up:IsShown() then FrostPlace(W.up, "all") end
     local above = NewAbove() and not W.idle and not W.slide
-    if above then W.newFs:SetText(format("^  %d new  ^", W.newCount)) end
+    if above then
+      local s = format("%d new", W.newCount)
+      if W.newFs:GetText() ~= s then
+        W.newFs:SetText(s)
+        local wl = floor((W.newFs:GetStringWidth() or 0) + 0.5) + 32
+        W.newGo:SetWidth(wl)
+        W.newBtn:SetWidth(wl + W.newRead:GetWidth())
+      end
+      FrostPlace(W.newGo, "left")
+      FrostPlace(W.newRead, "right")
+    end
     W.newBtn:SetShown(above)
   end
   local typing, waiting = InputState()
@@ -3296,8 +3393,7 @@ function ns.ApplyTheme()
   ns.ClearIconCache()
   ApplyColors()
   local th = ns.Theme()
-  do local r, g, b = H(th.accent); W.jumpShape:SetColor(r, g, b, JUMP_ALPHA) end
-  W.newBg:SetColorTexture(H(th.red))
+  ApplyFrost()
   W.gearTex:SetVertexColor(H(th.dim))
   W.copyTex:SetVertexColor(H(th.dim))
   if W.archTex then W.archTex:SetVertexColor(H(th.dim)) end
@@ -3837,34 +3933,102 @@ function ns.BuildWindow()
   -- "jump to present" ------------------------------------------------------
   local jump = CreateFrame("Button", nil, win)
   W.jump = jump
-  jump:SetFrameLevel(smf:GetFrameLevel() + 5)
-  jump:SetSize(150, 18)
+  jump:SetFrameLevel(smf:GetFrameLevel() + 12)  -- above the reaction button (+10)
+  jump:SetHeight(PILL_H)
   jump:SetPoint("BOTTOM", smf, "BOTTOM", 0, 4)
-  -- a rounded pill in the accent colour, a little see-through (not one of the tabs' colours)
-  W.jumpShape = Soft(jump, "BACKGROUND", 3, 8)
-  softTargets[#softTargets] = nil
-  jump.shape, jump.flat = W.jumpShape, {}
-  local jfs = FS(jump, 11, "onAccent", "")     -- readable on the accent-coloured button
-  jfs:SetPoint("CENTER")
-  jfs:SetJustifyH("CENTER")
+  FrostMake(jump)                              -- a frosted pill in the accent colour
+  local jfs = FS(jump, 11, "onFrost", "")       -- readable on the frosted accent colour
+  jfs:SetPoint("LEFT", 11, 0)
+  jfs:SetJustifyH("LEFT")
   jfs:SetText("Jump to present")
+  W.jumpTex = jump:CreateTexture(nil, "ARTWORK")
+  W.jumpTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
+  W.jumpTex:SetSize(9, 9)
+  W.jumpTex:SetRotation(math.pi)               -- pointing down
+  W.jumpTex:SetPoint("RIGHT", -9, 0)
+  local jw = jfs:GetStringWidth() or 0
+  jump:SetWidth(floor((jw < 10 and 84 or jw) + 0.5) + 11 + 6 + 9 + 9)
   jump:SetScript("OnClick", function() smf:ScrollToBottom() end)
   jump:Hide()
 
+  -- "scroll up": the same frosted pill, at the top right, only while there is older chat above
+  local up = CreateFrame("Button", nil, win)
+  W.up = up
+  up:SetFrameLevel(smf:GetFrameLevel() + 12)    -- above the reaction button (+10)
+  up:SetSize(22, 18)
+  up:SetPoint("TOPRIGHT", smf, "TOPRIGHT", -1, -1)
+  FrostMake(up)
+  W.upTex = up:CreateTexture(nil, "ARTWORK")
+  W.upTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
+  W.upTex:SetSize(10, 10)                      -- pointing up
+  W.upTex:SetPoint("CENTER")
+  up:SetScript("OnClick", function() ns.ScrollUpClick(smf) end)
+  up:SetScript("OnEnter", function(self)
+    TipAt(self)
+    GameTooltip:SetText("Scroll up")
+    GameTooltip:AddLine("Shift-click: the oldest messages", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  up:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  up:Hide()
+
   -- "up to where you left off" ----------------------------------------------
-  local newer = CreateFrame("Button", nil, win)
-  W.newBtn = newer
-  newer:SetFrameLevel(smf:GetFrameLevel() + 5)
-  newer:SetSize(110, 18)
-  newer:SetPoint("TOP", smf, "TOP", 0, -2)
-  W.newBg = newer:CreateTexture(nil, "BACKGROUND")
-  W.newBg:SetAllPoints()
-  W.newFs = FS(newer, 11, "text", "")
-  W.newFs:SetPoint("CENTER")
-  W.newFs:SetJustifyH("CENTER")
-  W.newFs:SetTextColor(1, 1, 1)
-  newer:SetScript("OnClick", ShowNewLine)
-  newer:Hide()
+  -- Two halves of one pill: the left goes up to the first new message, the right marks the new
+  -- ones as read (a right-click on either half does that too).
+  local bar = CreateFrame("Frame", nil, win)
+  W.newBtn = bar
+  bar:SetFrameLevel(smf:GetFrameLevel() + 12)   -- above the reaction button (+10)
+  bar:SetHeight(PILL_H)
+  bar:SetPoint("TOP", smf, "TOP", 0, -3)
+  local go = CreateFrame("Button", nil, bar)
+  W.newGo = go
+  go:SetHeight(PILL_H)
+  go:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
+  FrostMake(go)
+  W.newTex = go:CreateTexture(nil, "ARTWORK")
+  W.newTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
+  W.newTex:SetSize(9, 9)                       -- pointing up
+  W.newTex:SetPoint("LEFT", 11, 0)
+  W.newFs = FS(go, 11, "onFrost", "")
+  W.newFs:SetPoint("LEFT", 25, 0)
+  W.newFs:SetJustifyH("LEFT")
+  go:SetWidth(80)
+  local read = CreateFrame("Button", nil, bar)
+  W.newRead = read
+  read:SetHeight(PILL_H)
+  read:SetPoint("TOPLEFT", go, "TOPRIGHT", 0, 0)
+  FrostMake(read)
+  local rfs = FS(read, 11, "text", "")
+  rfs:SetPoint("CENTER")
+  rfs:SetText("Mark read")
+  local rw = rfs:GetStringWidth() or 0
+  read:SetWidth(floor((rw < 10 and 52 or rw) + 0.5) + 20)
+  bar:SetWidth(80 + read:GetWidth())
+  local function NewDismiss()
+    W.newSeen = W.newMark                      -- seen: no button until there is something newer
+    bar:Hide()
+  end
+  for _, b in ipairs({ go, read }) do
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  end
+  go:SetScript("OnClick", function(_, btn)
+    if btn == "RightButton" then NewDismiss() else ShowNewLine() end
+  end)
+  read:SetScript("OnClick", function() NewDismiss() end)
+  go:SetScript("OnEnter", function(self)
+    TipAt(self)
+    GameTooltip:SetText("Scroll up to the first new message")
+    GameTooltip:AddLine("Right-click to mark them as read", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  read:SetScript("OnEnter", function(self)
+    TipAt(self)
+    GameTooltip:SetText("Mark the new messages as read")
+    GameTooltip:Show()
+  end)
+  go:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  read:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  bar:Hide()
 
   win:SetScript("OnUpdate", Tick)
 
@@ -3879,8 +4043,7 @@ function ns.BuildWindow()
   ApplyComposer()
   ApplyLook()
   LayoutSMF()
-  do local r, g, b = H(ns.Theme().accent); W.jumpShape:SetColor(r, g, b, JUMP_ALPHA) end
-  W.newBg:SetColorTexture(H(ns.Theme().red))
+  ApplyFrost()
   W.placeholder:SetTextColor(H(ns.Theme().faint))
   W.gearTex:SetVertexColor(H(ns.Theme().dim))
   W.copyTex:SetVertexColor(H(ns.Theme().dim))

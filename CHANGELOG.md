@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0
+- New: dismiss the "new messages" bar. It is now two halves of one pill: the left side jumps up to the first
+  new message, "Mark read" on the right marks them as read and hides the bar (a right-click on either half
+  does the same).
+- New: a scroll-up arrow at the top right of the chat and of the activity panel. A click goes up a page,
+  Shift-click goes to the oldest message. It only shows while there is older chat above.
+- New: the scroll arrows and "Jump to present" appear only while the mouse is over the chat. The reaction
+  button sits behind them when they overlap.
+- New: instance mode can also switch on whenever you are in a party or a raid group, anywhere in the world:
+  Settings > Instance > "In a party" and "In a raid" (both off by default).
+- New: switching on "Clear saved chat on logout" now opens a large warning, and you have to type DELETE to
+  confirm, so saved chat can't be erased by accident.
+- Changed: the "new" bar and the scroll buttons are rounded, frosted pills in each theme's accent colour,
+  with a darker outline and readable text on all ten themes, including Silver and Gold.
+- Changed: the settings window is taller, so every activity panel choice shows without scrolling.
 ## 1.5.0
 - New (WoW Forever): the Archive. When you log out, chat older than a day moves into a separate addon,
   Blizzcord_Archive, that only loads when you open it, so Blizzcord itself stays light (about a quarter

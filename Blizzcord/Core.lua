@@ -5,7 +5,7 @@
 local _, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.5.0"
+ns.VERSION = "1.6.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
@@ -27,7 +27,7 @@ ns.DEFAULTS = {
   topFeeds     = { loot = true, system = true },   -- ... what it shows ("whispers" = all of them)
   minimized    = false,
   instMode     = false,       -- Settings > Instance: change the window while inside, restore on leaving
-  instKinds    = { party = true, raid = true },    -- ... where: party (dungeons) | raid | pvp
+  instKinds    = { party = true, raid = true },    -- ... where: party (dungeons) | raid | pvp | group (any party) | raidgroup (any raid group)
   instMinimize = true,        -- ... minimize the window
   instDrawer   = true,        -- ... open the top drawer, showing its own feeds:
   instFeeds    = { party = true, raid = true, instance = true, whispers = true, boss = true },
