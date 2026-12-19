@@ -92,9 +92,10 @@ end
 -- ---------------------------------------------------------------------------
 -- Actions
 -- ---------------------------------------------------------------------------
+-- The game blocks addons from sending a guild invite ("blocked from an action only available
+-- to the Blizzard UI"), so the command is put on the input line and you press Enter.
 local function GuildInvite(name)
-  local fn = (_G.C_GuildInfo and C_GuildInfo.Invite) or _G.GuildInvite
-  if fn then fn(name) end
+  ns.StartCommand("/ginvite " .. name)
 end
 
 local function GroupInvite(name)

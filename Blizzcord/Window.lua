@@ -3065,6 +3065,26 @@ function ns.StartWhisper(who, battleNet)
   end
 end
 
+-- Put a slash command on the input line for the player to send with Enter. Some actions
+-- (guild invites) are blocked when an addon does them, but fine when the game runs the
+-- command you typed. A message already being written is never replaced.
+function ns.StartCommand(text)
+  if ChatLocked() then
+    ns.Print("the game limits addon chat here. Type " .. text .. " instead.")
+    return
+  end
+  local eb = ActiveEditBox()
+  if not eb then ns.Print("type " .. text); return end
+  Activate(eb)
+  local cur = eb:GetText()
+  if type(cur) == "string" and cur ~= "" then
+    ns.Print("finish your message first, then type " .. text)
+    return
+  end
+  eb:SetText(text)
+  eb:SetCursorPosition(#text)
+end
+
 local function SendTick()
   if not W.win then return end
   if W.sendDirty then

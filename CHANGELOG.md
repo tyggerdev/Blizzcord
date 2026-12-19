@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1
+- Fixed: right-click > Invite to guild was blocked by the game (addons aren't allowed to send guild invites).
+  It now puts /ginvite Name on the input line, and you press Enter to send it. A message you are already
+  writing is never replaced.
+
 ## 1.6.0
 - New: dismiss the "new messages" bar. It is now two halves of one pill: the left side jumps up to the first
   new message, "Mark read" on the right marks them as read and hides the bar (a right-click on either half

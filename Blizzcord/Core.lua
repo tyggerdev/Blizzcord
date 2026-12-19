@@ -5,7 +5,7 @@
 local _, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.6.0"
+ns.VERSION = "1.6.1"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
