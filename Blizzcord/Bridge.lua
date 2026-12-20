@@ -199,13 +199,33 @@ local function TypeColor(ctype)
   return { 1, 1, 1 }
 end
 
+-- A chat's color in the list and on its tags, when it isn't the game's: one picked for that
+-- chat (right-click it in the list), else a custom theme's guild color. nil otherwise.
+local function Chosen(key)
+  local hex = ns.cfg.chatColors[key] or (key == "guild" and ns.Theme().guild)
+  if hex then return { ns.Hex2RGB(hex) } end
+end
+
+-- `base` is the game's color, kept so a picked one can be taken off again.
+local function PaintConv(c)
+  c.color = Chosen(c.key) or c.base
+end
+
+-- for a change of theme or of a chat's color
+function ns.PaintConvs()
+  for _, c in pairs(ns.convs) do PaintConv(c) end
+  if ns.TopDrawerDirty then ns.TopDrawerDirty() end
+  if ns.SecondDirty then ns.SecondDirty() end
+end
+
 local function NewConv(key, def)
   local c = {
     key = key, label = def.label, tag = def.tag, group = def.group, order = def.order or 50,
-    topic = def.topic, feed = def.feed, color = def.color or TypeColor(def.ctype or "SAY"),
+    topic = def.topic, feed = def.feed, base = def.color or TypeColor(def.ctype or "SAY"),
     unread = 0, mention = 0, history = {}, ctype = def.ctype,
     isWhisper = def.isWhisper, who = def.who, battleNet = def.battleNet, battleTag = def.battleTag,
   }
+  PaintConv(c)
   ns.convs[key] = c
   if ns.GROUP_CHATS[key] and ns.SetShut then ns.SetShut(key, false) end    -- someone spoke: open again
   if ns.ArchiveLoad then ns.ArchiveLoad(c) end     -- saved history comes back with the conversation
@@ -276,7 +296,7 @@ function ns.ChannelConv(index, baseName, r, g, b)
     c.label = short
     c.topic = topic
     c.ctype = "CHANNEL" .. index
-    if r then c.color = { r, g, b } end
+    if r then c.base = { r, g, b }; PaintConv(c) end
     if changed and ns.OnConvListChanged then ns.OnConvListChanged() end
     return c
   end
@@ -444,13 +464,13 @@ function ns.CloseConv(key)
   if ns.OnConvClosed then ns.OnConvClosed(key) end
 end
 
--- Where a copied line came from (that conversation may be gone by now): tag, label, colour.
+-- Where a copied line came from (that conversation may be gone by now): tag, label, color.
 function ns.SourceInfo(key)
   local c = ns.convs[key]
   if c then return c.tag, c.label, c.color end
   local t = TEMPLATES[key]
-  if t then return t.tag, t.label, t.color or TypeColor(t.ctype) end
-  return "#", key:match("^ch:(.+)$") or key, TypeColor("CHANNEL")
+  if t then return t.tag, t.label, Chosen(key) or t.color or TypeColor(t.ctype) end
+  return "#", key:match("^ch:(.+)$") or key, Chosen(key) or TypeColor("CHANNEL")
 end
 
 -- The feeds you can switch off in Settings > Feeds.
@@ -475,6 +495,7 @@ function ns.SyncFeeds()
       if ns.OnConvClosed then ns.OnConvClosed(key) end
     end
   end
+  if ns.SyncCustomFeeds then ns.SyncCustomFeeds() end
 end
 
 local function Public(key)
@@ -829,7 +850,7 @@ end
 local function HasAlertWord(body)
   local words = ns.AlertWords()
   if #words == 0 then return false end
-  -- look at what is readable: link names count, link data and colour codes don't
+  -- look at what is readable: link names count, link data and color codes don't
   local low = lower((body:gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")))
   for _, w in ipairs(words) do
     local s, e = low:find(w, 1, true)
@@ -1010,8 +1031,8 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
   end
 
   -- A record is a table of up to 16 fields, which is what one allocation holds. A player's
-  -- message names every field it can have up front, so it never grows; it carries no colour
-  -- of its own (it is drawn in its chat type's colour). Anything else keeps the line's.
+  -- message names every field it can have up front, so it never grows; it carries no color
+  -- of its own (it is drawn in its chat type's color). Anything else keeps the line's.
   local rec
   if target and body and sender then
     rec = { ts = time(), text = msg, etype = etype, old = backfill or nil, convKey = conv.key,

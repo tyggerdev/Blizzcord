@@ -19,7 +19,7 @@ local function Stamp(ts)
   return day .. " " .. ns.TimeStr(ts)
 end
 
--- A conversation's name and colour, whether or not it is open now.
+-- A conversation's name and color, whether or not it is open now.
 local function Source(key)
   local _, label, color = ns.SourceInfo(key)
   local saved = ns.Arch().convs[key]
@@ -233,7 +233,7 @@ function ns.BuildSearchPane(f)
   smf:SetScript("OnHyperlinkLeave", function() GameTooltip:Hide() end)
 end
 
--- The drawer is opening, or the theme changed: follow the chat's font and colours.
+-- The drawer is opening, or the theme changed: follow the chat's font and colors.
 function ns.SearchRefresh()
   if not S.smf then return end
   S.smf:SetFont(ns.FontPath(), cfg.fontSize, "")

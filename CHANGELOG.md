@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.7.0
+- New: your own feeds. Settings > Feeds > "New feed": name it and pick any mix of chats, channels and
+  ready-made feeds (whispers stay in their own chats). Switch a feed off to tuck it away without deleting it.
+  A feed holds no messages of its own, so renaming or deleting one never loses history.
+- New: type while reading any feed. The input line says where your message will go ("To Guild:"), and if the
+  view you are on doesn't show that chat, Blizzcord jumps to one that does.
+- New: build your own theme (Settings > Look): background, title bar, accent, text, guild text, border and
+  glow colors, opacity and rounded corners. Save as many as you like, then edit or delete them from the list.
+- New: a "Match EllesmereUI" theme, listed when EllesmereUI is installed.
+- New: give any chat a color of its own (right-click it in the list > "Chat color...").
+- New: an optional second window (Settings > Window) that you can put anywhere and fill with any mix of chats.
+- New: move the notification pop-ups wherever you like (Settings > Alerts).
+- New: a switch in the title bar turns idle off and on without losing its settings.
+- Changed: settings now slide out from a gear tab beside the window, like search and recent speakers, and a
+  lock icon in the title bar locks the window's position and size.
+- Changed: the Feeds tab is rebuilt, with the ready-made feeds as switches and the message sorting behind
+  "Sorting". New installs list only Loot & rewards and System, plus a starter feed called Activity. If you
+  already use Blizzcord, your list stays as you had it.
+- Fixed: stray divider lines across the screen, especially after resizing the window.
+- Fixed: a long setting name no longer runs into its drop-down.
+
 ## 1.6.1
 - Fixed: right-click > Invite to guild was blocked by the game (addons aren't allowed to send guild invites).
   It now puts /ginvite Name on the input line, and you press Enter to send it. A message you are already
@@ -17,7 +38,7 @@
   Settings > Instance > "In a party" and "In a raid" (both off by default).
 - New: switching on "Clear saved chat on logout" now opens a large warning, and you have to type DELETE to
   confirm, so saved chat can't be erased by accident.
-- Changed: the "new" bar and the scroll buttons are rounded, frosted pills in each theme's accent colour,
+- Changed: the "new" bar and the scroll buttons are rounded, frosted pills in each theme's accent color,
   with a darker outline and readable text on all ten themes, including Silver and Gold.
 - Changed: the settings window is taller, so every activity panel choice shows without scrolling.
 ## 1.5.0
@@ -104,7 +125,7 @@
   no longer overlap.
 - Minimizing and restoring now slide instead of snapping.
 - New: four more themes: Alliance, Horde, Fel and Rose.
-- Window backgrounds now fade in their theme's colours. They stay dark and follow the background
+- Window backgrounds now fade in their theme's colors. They stay dark and follow the background
   opacity setting.
 - Point at a theme in Settings > Look to preview it before choosing it.
 - The settings tabs are now separate, so their names no longer run together, and the settings window
@@ -120,14 +141,14 @@
 - New: react to messages with thumbs up, thumbs down, heart, laugh, wow or sad. Only people using
   Blizzcord see reactions, and nothing is posted in chat. Works in guild, officer, group, whispers and
   custom channels, not in Say or the public channels. Can be turned off in the Chat settings.
-- New: a green or grey dot shows whether a whisper contact is online or offline, when the game says
+- New: a green or gray dot shows whether a whisper contact is online or offline, when the game says
   (friends, Battle.net friends, guild and group members, or someone who just wrote to you).
 - Your own messages are now pink in every chat. Whispers you receive are white.
 - Fixed: replying in a Battle.net conversation could try to whisper a character and fail with
   "player not online".
 - Fixed: messages from names with a small badge icon were not split into name and message, so they ran
   together without spacing. Messages already saved that way are tidied as they load.
-- Fixed: your own whispers now show your class icon and colour.
+- Fixed: your own whispers now show your class icon and color.
 - Battle.net conversations are now remembered by BattleTag. Battle.net chats saved by earlier versions
   are no longer shown in the window, because it can't be told reliably whose they were. They stay in
   your saved history file.

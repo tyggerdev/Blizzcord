@@ -5,11 +5,13 @@
 local _, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.6.1"
+ns.VERSION = "1.7.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
-  theme        = "dark",      -- a key of ns.THEMES (Themes.lua)
+  theme        = "dark",      -- a key of ns.THEMES (Themes.lua, CustomTheme.lua)
+  custom       = {},          -- your own theme's colors (CustomTheme.lua); empty until you build one
+  saved        = {},          -- themes you named and saved, in the order saved
   layout       = "line",      -- grouped | line (new users get line; see ns.KeepOldLook)
   inputStyle   = "pill",      -- the input line: pill (a taller rounded line) | plain (a flat strip)
   shape        = "round",     -- the window's look: round (always, in the game) | square (tests only)
@@ -36,7 +38,13 @@ ns.DEFAULTS = {
   idleAlpha    = 0.25,        -- how visible the whole window stays while idle: 0 = gone, 1 = not faded
   idleMinimize = false,       -- idle minimizes the window (and wake restores it)
   idleCollapse = false,       -- idle collapses the channel list, wake expands it again
+  idleOn       = true,        -- the switch in the title bar: off ignores everything on the Idle tab
   toastSec     = 6,           -- 0 = stay until clicked
+  toastSpot    = {},          -- where pop-ups appear: empty = on the chat window, or { x =, y = }
+  second       = false,       -- a second window you can put anywhere (SecondWindow.lua)
+  secondFeeds  = {},          -- what shows in it
+  secondName   = "",          -- your name for it (right-click its title); "" = what shows in it
+  secondBox    = {},          -- where it is: { x =, y =, w =, h = }; empty = beside the main window
   bgAlpha      = -1,          -- -1 = use the theme's own value
   iconStyle    = "auto",      -- auto (follows theme) | modern | midnight   (own sheets: later)
   width        = 520,
@@ -56,11 +64,14 @@ ns.DEFAULTS = {
   hidden       = {},          -- [conversation key] = true: not shown in the channel list
   order        = {},          -- [conversation key] = position chosen by the user
   muted        = {},          -- [conversation key] = true: no glow, count or wake-up
+  chatColors   = {},          -- [conversation key] = "rrggbb": its own color (right-click it)
   firstNames   = true,        -- the channel list shows whispers by first name (Forever)
   collapsed    = {},          -- [category name] = true: folded away in the channel list
   feeds        = {},          -- [feed rule id] = destination (see Bridge.lua)
   mentionFeed  = true,        -- a Mentions feed: copies of messages with your name
   watchFeed    = true,        -- a Watch feed: copies of public messages with your alert words
+  customFeeds  = {},          -- your own feeds: { { id =, name =, keys = { [conversation] = true } } }
+  feedSeq      = 0,           -- the last id given to one
   multiKey     = "ctrl",      -- hold this and click a channel to add it to the view: ctrl | shift | alt
   channelTips  = true,        -- tooltips on the channel list
   recall       = true,        -- Up / Down in the input line bring back messages and commands
@@ -115,6 +126,13 @@ local function KeepOldLook()
   if used then
     if BlizzcordDB.layout == nil then BlizzcordDB.layout = "grouped" end
     if BlizzcordDB.separator == nil then BlizzcordDB.separator = "none" end
+  else
+    -- A new install: of the ready-made feeds only Loot & rewards and System are listed, and
+    -- a feed of your own gathers what the others would have shown.
+    BlizzcordDB.hidden = { mentions = true, watch = true, boss = true, quests = true, rolls = true, auction = true }
+    BlizzcordDB.customFeeds = { { id = 1, name = "Activity",
+      keys = { loot = true, system = true, quests = true, rolls = true, boss = true, auction = true } } }
+    BlizzcordDB.feedSeq = 1
   end
 end
 

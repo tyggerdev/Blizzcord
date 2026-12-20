@@ -61,38 +61,55 @@ function ns.TopDrawerChoices(feeds)
   return list
 end
 
-local function Watched(conv)
+-- The picking and drawing of chats, shared with the second window (SecondWindow.lua).
+-- `feeds` is a set of picks: { loot = true, ["ch:trade"] = true, ... }
+function ns.FeedMatches(feeds, conv)
   local key = conv.key
   if key == "hidden" then return false end
   if key == "whisperx" or key:find("^w:") then key = "whispers" end
-  return Feeds()[key] == true
+  return feeds[key] == true
 end
 
-local function WatchedConvs()
+function ns.FeedConvs(feeds)
   local list = {}
   for _, c in pairs(ns.convs) do
-    if Watched(c) then list[#list + 1] = c end
+    if ns.FeedMatches(feeds, c) then list[#list + 1] = c end
   end
   table.sort(list, function(a, b) return a.key < b.key end)
   return list
 end
 
-local function Signature(list)
+function ns.FeedSignature(list)
   local keys = {}
   for i, c in ipairs(list) do keys[i] = c.key end
   return table.concat(keys, "+")
 end
 
--- ---------------------------------------------------------------------------
--- Messages
--- ---------------------------------------------------------------------------
--- Where a line came from, when more than one conversation is on show.
-local function Source(rec)
+-- The newest `keep` messages of those chats, oldest first.
+function ns.FeedRecords(list, keep)
+  local all = {}
+  for _, c in ipairs(list) do
+    local h = c.history
+    for i = max(1, #h - keep + 1), #h do all[#all + 1] = h[i] end
+  end
+  table.sort(all, function(a, b)
+    if a.ts ~= b.ts then return a.ts < b.ts end
+    return a.seq < b.seq
+  end)
+  all = ns.WithoutCopies(all)
+  if #all <= keep then return all end
+  local newest = {}
+  for i = #all - keep + 1, #all do newest[#newest + 1] = all[i] end
+  return newest
+end
+
+-- Where a line came from, when more than one conversation is on show (`many`).
+function ns.FeedSource(rec, many)
   if rec.from then
     local tag, _, color = ns.SourceInfo(rec.from)
     return format("|cff%s[%s]|r ", ns.RGB2Hex(color[1], color[2], color[3]), tag)
   end
-  local c = D.many and ns.convs[rec.convKey]
+  local c = many and ns.convs[rec.convKey]
   if not c then return "" end
   local tag = c.tag
   -- your own side of a whisper has your name on it, so say who it went to
@@ -100,19 +117,32 @@ local function Source(rec)
   return format("|cff%s[%s]|r ", ns.RGB2Hex(c.color[1], c.color[2], c.color[3]), tag)
 end
 
+-- The picks by name, for a heading: "TRADE, LOOKINGFORGROUP +2". nil when nothing is picked.
+function ns.FeedNames(feeds)
+  local names = {}
+  for _, choice in ipairs(ns.TopDrawerChoices(feeds)) do
+    if feeds[choice.key] then names[#names + 1] = choice.label end
+  end
+  if #names == 0 then return nil end
+  local text = table.concat(names, ", ", 1, min(3, #names))
+  if #names > 3 then text = text .. " +" .. (#names - 3) end
+  return text
+end
+
+local function Watched(conv) return ns.FeedMatches(Feeds(), conv) end
+local function WatchedConvs() return ns.FeedConvs(Feeds()) end
+local Signature = ns.FeedSignature
+
+-- ---------------------------------------------------------------------------
+-- Messages
+-- ---------------------------------------------------------------------------
 local function Add(rec)
-  D.smf:AddMessage(ns.FeedLine(rec, rec.secret and "" or Source(rec)))
+  D.smf:AddMessage(ns.FeedLine(rec, rec.secret and "" or ns.FeedSource(rec, D.many)))
 end
 
 local function Heading()
-  local names = {}
-  for _, choice in ipairs(ns.TopDrawerChoices()) do
-    if Feeds()[choice.key] then names[#names + 1] = choice.label end
-  end
-  if #names == 0 then return "TOP DRAWER" end
-  local text = table.concat(names, ", ", 1, min(3, #names))
-  if #names > 3 then text = text .. " +" .. (#names - 3) end
-  return text:upper()
+  local names = ns.FeedNames(Feeds())
+  return names and names:upper() or "TOP DRAWER"
 end
 
 -- Rolled out and showing messages right now.
@@ -155,18 +185,9 @@ function ns.RenderTopDrawer()
   local scroll = smf:GetScrollOffset()
   local list = WatchedConvs()
   D.many, D.sig = #list > 1, Signature(list)
-  local all = {}
-  for _, c in ipairs(list) do
-    local h = c.history
-    for i = max(1, #h - KEEP + 1), #h do all[#all + 1] = h[i] end
-  end
-  table.sort(all, function(a, b)
-    if a.ts ~= b.ts then return a.ts < b.ts end
-    return a.seq < b.seq
-  end)
-  all = ns.WithoutCopies(all)
+  local all = ns.FeedRecords(list, KEEP)
   smf:Clear()
-  for i = max(1, #all - KEEP + 1), #all do Add(all[i]) end
+  for _, rec in ipairs(all) do Add(rec) end
   smf:ScrollToBottom()
   smf:SetScrollOffset(scroll or 0)
   D.title:SetText(Heading())
@@ -228,7 +249,37 @@ local function Height()
   return max(MIN_H, min(cfg.topHeight, MAX_H, Room(Direction())))
 end
 
+-- Rounded corners, on the edge away from the window. Laid out again only when something
+-- they depend on has changed.
+local function Shape()
+  local panel = D.panel
+  if not panel:IsShown() then D.shaped = nil return end
+  local w, h = W.win:GetWidth() or 0, panel:GetHeight() or 0
+  local side = D.dir == "UP" and "top" or "bottom"
+  local key = w .. "x" .. h .. side .. ns.CornerStamp() .. "s" .. (W.win:GetEffectiveScale() or 1)
+  if D.shaped == key then return end
+  D.shaped = key
+  for _, set in ipairs(D.round) do ns.PlaceRounded(set, panel, 0, 0, w, h, side) end
+  D.line:ClearAllPoints()
+  local edge = D.dir == "UP" and "BOTTOM" or "TOP"
+  D.line:SetPoint(edge .. "LEFT", 8, 0)
+  D.line:SetPoint(edge .. "RIGHT", -8, 0)
+end
+
+-- Which edge of the window the panel is joined to just now: "UP", "DOWN" or nil.
+function ns.TopDrawerJoined()
+  return D.panel and D.panel:IsShown() and On() and D.dir or nil
+end
+
+-- How far the panel reaches past that edge of the window when open (its tab and all), so
+-- that something new can be put clear of it.
+function ns.TopDrawerReach(dir)
+  if not (D.panel and On()) or Direction() ~= dir then return 0 end
+  return TAB_H + min(cfg.topHeight, MAX_H)
+end
+
 function ns.PlaceTopDrawer()
+  if W.drawerWhich == "settings" then ns.PlaceDrawer() end
   local panel, tab, handle, win = D.panel, D.tab, D.handle, W.win
   if not panel then return end
   local on = On() and true or false
@@ -238,18 +289,20 @@ function ns.PlaceTopDrawer()
   panel:ClearAllPoints()
   tab:ClearAllPoints()
   handle:ClearAllPoints()
+  local corner = ns.CornerRadius()                  -- the tab and the handle stay off the curve
+  local inset = max(10, corner)
   if dir == "UP" then
     panel:SetPoint("BOTTOMLEFT", win, "TOPLEFT", 0, 0)
     panel:SetPoint("BOTTOMRIGHT", win, "TOPRIGHT", 0, 0)
-    tab:SetPoint("BOTTOMRIGHT", win, "TOPRIGHT", -10, cur)
-    handle:SetPoint("TOPLEFT")
-    handle:SetPoint("TOPRIGHT")
+    tab:SetPoint("BOTTOMRIGHT", win, "TOPRIGHT", -inset, cur)
+    handle:SetPoint("TOPLEFT", corner, 0)
+    handle:SetPoint("TOPRIGHT", -corner, 0)
   else
     panel:SetPoint("TOPLEFT", win, "BOTTOMLEFT", 0, 0)
     panel:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", 0, 0)
-    tab:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", -10, -cur)
-    handle:SetPoint("BOTTOMLEFT")
-    handle:SetPoint("BOTTOMRIGHT")
+    tab:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", -inset, -cur)
+    handle:SetPoint("BOTTOMLEFT", corner, 0)
+    handle:SetPoint("BOTTOMRIGHT", -corner, 0)
   end
   panel:SetHeight(max(1, cur))
   panel:SetShown(cur > 0)
@@ -262,6 +315,7 @@ function ns.PlaceTopDrawer()
   D.smf:SetShown(cur > TITLE_H + 14)
   handle:SetShown(not cfg.locked)
   if cur <= TITLE_H + 14 then D.jump:Hide(); D.up:Hide() end
+  Shape()
   MarkRead()                       -- just rolled out
   if ns.ReflowToasts then ns.ReflowToasts() end
 end
@@ -291,6 +345,7 @@ function ns.TopDrawerTick(dt)
     ns.RenderTopDrawer()
   end
   if not On() then return end
+  Shape()                               -- the window may have been resized
   if D.drag then
     if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
       StopDrag()
@@ -403,14 +458,15 @@ function ns.BuildTopDrawer()
   D.panel = panel
   panel:SetClipsChildren(true)
   panel:EnableMouse(true)
-  local bg = panel:CreateTexture(nil, "BACKGROUND")
-  bg:SetAllPoints()
-  ns.RegTex(bg, "win")
-  local shade = panel:CreateTexture(nil, "BACKGROUND", nil, 1)
-  shade:SetAllPoints()
-  ns.RegTex(shade, "rail")
-  ns.AddWash(panel, 2)
-  ns.MakeBorder(panel)
+  -- the same rounded pieces as the window, rounded on the far edge only
+  local washTop = ns.Rounded(panel, "BACKGROUND", 2, nil, "win", nil, "top")
+  local washBottom = ns.Rounded(panel, "BACKGROUND", 2, nil, "win", nil, "bottom")
+  ns.AddWashSets(washTop, washBottom)
+  D.round = { ns.Rounded(panel, "BACKGROUND", 0, "win", "win"), ns.Rounded(panel, "BACKGROUND", 1, "rail", "win"),
+    washTop, washBottom }
+  D.line = panel:CreateTexture(nil, "BORDER")        -- where it meets the window
+  D.line:SetHeight(1)
+  ns.RegTex(D.line, "sep")
   D.title = ns.FS(panel, 9, "faint", "")
   D.title:SetPoint("TOPLEFT", 8, -7)
   D.title:SetPoint("TOPRIGHT", -8, -7)

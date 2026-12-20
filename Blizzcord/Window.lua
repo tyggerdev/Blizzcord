@@ -65,7 +65,7 @@ local function FontPath()
 end
 
 -- ---------------------------------------------------------------------------
--- Theme colour registry
+-- Theme color registry
 -- ---------------------------------------------------------------------------
 local texTargets, fsTargets = {}, {}
 
@@ -95,8 +95,8 @@ local function RailFS(parent, size, role, flags)
   return fs
 end
 
--- The theme's colour in each background: a fade from the top and a second from the bottom,
--- both deep colours so the window stays dark. `strength` is the background opacity.
+-- The theme's color in each background: a fade from the top and a second from the bottom,
+-- both deep colors so the window stays dark. `strength` is the background opacity.
 local FADE = "Interface\\AddOns\\Blizzcord\\media\\fade.tga"
 local washTargets = {}
 
@@ -127,11 +127,11 @@ function ns.AddWash(parent, sublevel, fixed)
 end
 
 -- The same for a pair of rounded pieces (see Rounded) in place of two plain textures.
-function ns.AddWashSets(top, bottom)
-  washTargets[#washTargets + 1] = { top, bottom }
+function ns.AddWashSets(top, bottom, fixed)
+  washTargets[#washTargets + 1] = { top, bottom, fixed }
 end
 
--- Header, channel list and input strip are thinner where they are solid colours, so the
+-- Header, channel list and input strip are thinner where they are solid colors, so the
 -- fade shows through them.
 local function SectionAlpha(ba, k)
   return ba * k * (k >= 0.5 and 0.55 or 1)
@@ -141,11 +141,29 @@ ns.MakeWash, ns.TintWash, ns.SectionAlpha = MakeWash, TintWash, SectionAlpha
 
 local softTargets = {}      -- the pull-out buttons' shapes (see Soft)
 
--- The pull-out buttons take the theme's window colour with a little of its accent.
+-- The pull-out buttons take the theme's window color with a little of its accent.
 local function TabColor(th)
   local wr, wg, wb = H(th.win)
   local ar, ag, ab = H(th.accent)
   return wr * 0.86 + ar * 0.14, wg * 0.86 + ag * 0.14, wb * 0.86 + ab * 0.14, 0.94
+end
+
+local function PaintTex(t, role, th, ba)
+  local r, g, b, a
+  if role == "win" then r, g, b = H(th.win); a = ba
+  elseif role == "head" then r, g, b = H(th.head); a = SectionAlpha(ba, th.hk)
+  elseif role == "rail" then r, g, b = H(th.rail); a = SectionAlpha(ba, th.rk)
+  elseif role == "comp" then r, g, b = H(th.head); a = SectionAlpha(ba, th.ck)
+  elseif role == "sep" then r, g, b, a = unpack(th.sep)
+  elseif role == "border" then r, g, b, a = unpack(th.border)
+  elseif role == "inbg" then r, g, b, a = unpack(th.inbg)
+  elseif role == "panel" then r, g, b = H(th.win); a = 0.97
+  elseif role == "solid" then r, g, b = H(th.win); a = 1
+  elseif role == "faintbox" then r, g, b = H(th.faint); a = 1
+  elseif role == "accentfill" then r, g, b = H(th.accent); a = 1
+  elseif role == "activebg" then r, g, b, a = unpack(th.activebg)
+  else r, g, b, a = 1, 1, 1, 1 end
+  t:SetColorTexture(r, g, b, a)
 end
 
 local function ApplyColors()
@@ -153,31 +171,19 @@ local function ApplyColors()
   local ba = ns.BgAlpha()
   for _, w in ipairs(washTargets) do TintWash(w[1], w[2], th, w[3] or ba) end
   for _, set in ipairs(softTargets) do set:SetColor(TabColor(th)) end
-  for _, e in ipairs(texTargets) do
-    local role = e.role
-    local r, g, b, a
-    if role == "win" then r, g, b = H(th.win); a = ba
-    elseif role == "head" then r, g, b = H(th.head); a = SectionAlpha(ba, th.hk)
-    elseif role == "rail" then r, g, b = H(th.rail); a = SectionAlpha(ba, th.rk)
-    elseif role == "comp" then r, g, b = H(th.head); a = SectionAlpha(ba, th.ck)
-    elseif role == "sep" then r, g, b, a = unpack(th.sep)
-    elseif role == "border" then r, g, b, a = unpack(th.border)
-    elseif role == "inbg" then r, g, b, a = unpack(th.inbg)
-    elseif role == "panel" then r, g, b = H(th.win); a = 0.97
-    elseif role == "solid" then r, g, b = H(th.win); a = 1
-    elseif role == "faintbox" then r, g, b = H(th.faint); a = 1
-    elseif role == "accentfill" then r, g, b = H(th.accent); a = 1
-    elseif role == "activebg" then r, g, b, a = unpack(th.activebg)
-    else r, g, b, a = 1, 1, 1, 1 end
-    e.t:SetColorTexture(r, g, b, a)
-  end
+  for _, e in ipairs(texTargets) do PaintTex(e.t, e.role, th, ba) end
   for _, e in ipairs(fsTargets) do
     local c = th[e.role]
     if c then e.fs:SetTextColor(H(c)) end
   end
 end
 
-ns.RegTex, ns.RegFS, ns.FS, ns.ApplyColors = RegTex, RegFS, FS, ApplyColors
+ns.RegTex, ns.RegFS, ns.FS = RegTex, RegFS, FS
+-- for the other files: this repaints all text, so the list puts its chats' own colors back
+function ns.ApplyColors()
+  ApplyColors()
+  if ns.RefreshRail then ns.RefreshRail() end
+end
 
 local function MakeBorder(parent)
   local edges = {}
@@ -208,45 +214,101 @@ end
 -- A softly rounded rectangle made of plain textures, so there is no picture to load: a
 -- block for the middle, and next to it strips that are shorter step by step, which cuts a
 -- curve out of each corner. `insets` says how far in each step starts, outermost first.
-local ROUND_PILL = { 3, 1 }          -- the input line: a small curve
-local ROUND_PANEL = { 5, 3, 2, 1, 1 } -- the window's panels: about an 8 pixel radius
-local ROUND_WIN = { 9, 6, 5, 3, 3, 2, 1, 1, 1 }   -- the window itself: about a 12 pixel radius
-local ROUND_ROW = { 3, 1, 1 }        -- the selected channel: about 4 pixels
+-- `r` is about the radius the steps make. A custom theme can choose the window's radius
+-- (ns.SetCorners), and the smaller shapes follow in proportion.
+local ROUND = {
+  pill  = { r = 4,  3, 1 },                          -- the input line: a small curve
+  panel = { r = 8,  5, 3, 2, 1, 1 },                 -- the window's panels
+  win   = { r = 12, 9, 6, 5, 3, 3, 2, 1, 1, 1 },     -- the window itself
+  row   = { r = 4,  3, 1, 1 },                       -- the selected channel
+  tab   = { r = 4, damp = 0.4, 3, 1, 1 },           -- the settings tabs: 32 looks like 20
+  card  = { r = 8, damp = 0.4, 5, 3, 2, 1, 1 },     -- pop-ups, toned down the same way
+  radius = nil,                                      -- chosen for the window; nil: as above
+  stamp = 0,                                         -- goes up each time it changes
+  boxes = {},                                        -- the pop-up windows (ns.RoundBox)
+}
 
--- part: nil rounds all four corners. "top", "bottom", "left" or "right" round only the two
--- corners on that side (the header, a button that is joined to the window); PlaceRounded can
--- be told another side later.
--- fade "top" or "bottom": the pieces show the theme's fade picture instead of a flat colour,
--- cut up so that the fade runs unbroken across the whole shape.
-local function Rounded(parent, layer, sub, role, insets, part, fade)
-  insets = insets or ROUND_PILL
-  local set = { on = false, depth = #insets, groups = {}, side = part, fade = fade }
-  function set:SetVertexColor(r, g, b, a)
-    for i = 1, self.n do self[i]:SetVertexColor(r, g, b, a) end
+-- The radius a kind of shape is meant to have just now, in screen pixels.
+function ROUND.want(kind)
+  local base = ROUND[kind]
+  local r = ROUND.radius
+  if not r then return base.r end
+  if base.damp and r > 12 then r = 12 + (r - 12) * base.damp end
+  return floor(base.r * r / 12 + 0.5)
+end
+
+function ROUND.steps(kind, r)
+  local base = ROUND[kind]
+  if r == base.r then return base end
+  local out = {}
+  for row = 1, r do
+    local d = r - row + 0.5
+    local inset = floor(r - math.sqrt(r * r - d * d) + 0.5)
+    if inset > 0 then out[#out + 1] = inset end
   end
-  function set:SetColor(r, g, b, a)
-    for i = 1, self.n do self[i]:SetColorTexture(r, g, b, a) end
-  end
+  return out
+end
+
+-- Cut a shape to radius `r`. Textures are made as they are needed, and take the colors the
+-- others have.
+function ROUND.cut(set, r)
+  local insets = ROUND.steps(set.kind, r)
+  set.at, set.depth, set.groups = r, #insets, {}
   for row, inset in ipairs(insets) do                 -- steps with the same inset share a strip
     local g = set.groups[#set.groups]
     if g and g.inset == inset then g.count = g.count + 1
     else set.groups[#set.groups + 1] = { first = row - 1, count = 1, inset = inset } end
   end
-  set.n = 1 + (part and 1 or 2) * #set.groups
-  for i = 1, set.n do
-    local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 3)
-    if role then RegTex(t, role) end
-    if fade then t:SetTexture(FADE) end
-    t:Hide()
+  set.n = 1 + (set.part and 1 or 2) * #set.groups
+  for i = #set + 1, set.n do
+    local t = set.parent:CreateTexture(nil, set.layer, nil, set.sub)
+    if set.fade then t:SetTexture(FADE) end
+    if set.role then
+      RegTex(t, set.role)
+      PaintTex(t, set.role, ns.Theme(), ns.BgAlpha())
+    end
+    if set.color then t:SetColorTexture(unpack(set.color)) end
+    if set.tint then t:SetVertexColor(unpack(set.tint)) end
     set[i] = t
   end
-  return set
+  for i = 1, #set do set[i]:Hide() end
+  set.on = false
 end
 
--- x, y: right and down from the top left corner of `rel`.
-local function PlaceRounded(set, rel, x, y, w, h, side)
+-- part: nil rounds all four corners. "top", "bottom", "left" or "right" round only the two
+-- corners on that side (the header, a button that is joined to the window); PlaceRounded can
+-- be told another side later.
+-- fade "top" or "bottom": the pieces show the theme's fade picture instead of a flat color,
+-- cut up so that the fade runs unbroken across the whole shape.
+local function Rounded(parent, layer, sub, role, kind, part, fade)
+  local set = { parent = parent, layer = layer or "BACKGROUND", sub = sub or 3, role = role,
+    kind = kind or "pill", part = part, side = part, fade = fade }
+  function set:SetVertexColor(r, g, b, a)
+    self.tint = { r, g, b, a }
+    for i = 1, #self do self[i]:SetVertexColor(r, g, b, a) end
+  end
+  function set:SetColor(r, g, b, a)
+    self.color = { r, g, b, a }
+    for i = 1, #self do self[i]:SetColorTexture(r, g, b, a) end
+  end
+  ROUND.cut(set, ROUND[set.kind].r)
+  return set
+end
+-- x, y: right and down from the top left corner of `rel`. side: as `part` above, for this
+-- placing only. square: no corners at all, where something is joined on.
+local function PlaceRounded(set, rel, x, y, w, h, side, square)
   side = side or set.side
   local u = Pixel()
+  -- no rounder than the shape can hold; the window's no rounder than its title bar can
+  local r = 0
+  if not square then
+    local across = (side == "left" or side == "right") and w or w / 2
+    local down = (side == "top" or side == "bottom") and h or h / 2
+    r = min(ROUND.want(set.kind), floor(across / u), floor(down / u))
+    if set.kind == "win" then r = min(r, floor(HEAD_H / u)) end
+    r = max(0, r)
+  end
+  if r ~= set.at then ROUND.cut(set, r) end
   local d = set.depth
   local least = (side and d + 2 or 2 * d + 4) * u
   w, h = max(least, floor(w / u + 0.5) * u), max(least, floor(h / u + 0.5) * u)
@@ -279,21 +341,79 @@ local function PlaceRounded(set, rel, x, y, w, h, side)
       end
     end
   end
-  if not set.on then
-    set.on = true
-    for i = 1, set.n do set[i]:Show() end
+  local used = 1 + (side and 1 or 2) * n             -- the pieces this placing has put somewhere
+  if not set.on or set.used ~= used then
+    set.on, set.used = true, used
+    for i = 1, #set do set[i]:SetShown(i <= used) end
   end
 end
 
 local function HideRounded(set)
   if set.on then
     set.on = false
-    for i = 1, set.n do set[i]:Hide() end
+    for i = 1, #set do set[i]:Hide() end
   end
 end
 
 ns.Rounded, ns.PlaceRounded, ns.HideRounded = Rounded, PlaceRounded, HideRounded
 
+-- The window's corner radius as drawn, in window units.
+function ns.CornerRadius()
+  local u = Pixel()
+  return max(0, min(ROUND.want("win"), floor(HEAD_H / u))) * u
+end
+function ns.CornerStamp() return ROUND.stamp end
+function ns.RadiusOf(set) return (set.at or 0) * Pixel() end     -- as drawn, in window units
+-- For shapes a file lays out itself: called again when the corners change.
+function ns.OnCorners(place) ROUND.boxes[#ROUND.boxes + 1] = { Place = place } end
+
+-- A rounded backing for a control: covers the frame (less `inset` all round) and follows the
+-- theme's roundness, toned down like the settings tabs unless another kind is asked for.
+-- Color it with back:SetColor(r, g, b, a); back.place() lays it out again.
+function ns.Back(frame, layer, sub, role, kind, inset)
+  local set = Rounded(frame, layer or "BACKGROUND", sub or 0, role, kind or "tab")
+  inset = inset or 0
+  function set.place()
+    local w, h = (frame:GetWidth() or 0) - 2 * inset, (frame:GetHeight() or 0) - 2 * inset
+    if w > 0 and h > 0 then PlaceRounded(set, frame, inset, inset, w, h) end
+  end
+  frame:HookScript("OnShow", set.place)
+  frame:HookScript("OnSizeChanged", set.place)
+  ns.OnCorners(set.place)
+  set.place()
+  return set
+end-- A rounded backing for a pop-up window: an edge color with the fill just inside it.
+-- edge: a theme role, or a color { r, g, b, a } of its own. box:Wash(alpha) adds the theme's
+-- fade over the fill; box:Place() lays it out (done for you when the frame shows or resizes).
+function ns.RoundBox(frame, kind, fill, edge, thick)
+  local box = { thick = thick or 1 }
+  box.edge = Rounded(frame, "BACKGROUND", -3, type(edge) == "string" and edge or nil, kind)
+  box.fill = Rounded(frame, "BACKGROUND", -2, fill, kind)
+  if type(edge) == "table" then box.edge:SetColor(unpack(edge)) end
+  function box:Wash(alpha)
+    self.top = Rounded(frame, "BACKGROUND", 1, nil, kind, nil, "top")
+    self.bottom = Rounded(frame, "BACKGROUND", 1, nil, kind, nil, "bottom")
+    ns.AddWashSets(self.top, self.bottom, alpha)
+    TintWash(self.top, self.bottom, ns.Theme(), alpha)
+    self:Place()
+  end
+  function box:Place()
+    local w, h, t = frame:GetWidth() or 0, frame:GetHeight() or 0, self.thick
+    if w <= 2 * t or h <= 2 * t then return end
+    PlaceRounded(self.edge, frame, 0, 0, w, h)
+    PlaceRounded(self.fill, frame, t, t, w - 2 * t, h - 2 * t)
+    if self.top then
+      PlaceRounded(self.top, frame, t, t, w - 2 * t, h - 2 * t)
+      PlaceRounded(self.bottom, frame, t, t, w - 2 * t, h - 2 * t)
+    end
+  end
+  local function place() box:Place() end
+  frame:HookScript("OnShow", place)
+  frame:HookScript("OnSizeChanged", place)
+  ROUND.boxes[#ROUND.boxes + 1] = box
+  box:Place()
+  return box
+end
 -- A smoothly rounded block for the pull-out buttons, from one 128 pixel picture
 -- (media\tab.tga) in up to nine pieces: corners, edges, middle. The corners are always a
 -- whole number of screen pixels across and the picture is scaled to them, so the curve is
@@ -303,9 +423,9 @@ local SOFT_F = 52 / 128              -- the part of the picture that is each cor
 local SOFT_MID = { 0.45, 0.55 }      -- somewhere in the plain middle of it
 local SOFT_COLS = { { 0, SOFT_F }, SOFT_MID, { 1 - SOFT_F, 1 } }
 
--- own: a shape with a colour of its own, which the theme does not recolour (the count badge).
+-- own: a shape with a color of its own, which the theme does not recolor (the count badge).
 local function Soft(parent, layer, sub, radius, own)
-  local set = { on = false, radius = radius or 5 }
+  local set = { on = false, radius = radius or 5, own = own }
   for i = 1, 9 do
     local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 3)
     t:SetTexture(SOFT_PIC)
@@ -325,7 +445,9 @@ local function PlaceSoft(set, rel, x, y, w, h, side)
   side = side or "all"
   local u = Pixel()
   w, h = max(2 * u, floor(w / u + 0.5) * u), max(2 * u, floor(h / u + 0.5) * u)
-  local c = floor(set.radius / u + 0.5) * u
+  local radius = set.radius
+  if not set.own and ROUND.radius then radius = radius * ROUND.radius / 12 end   -- the theme's corners
+  local c = floor(radius / u + 0.5) * u
   c = max(u, min(c, floor(w / 2 / u) * u, floor(h / 2 / u) * u))
   local l = (side == "all" or side == "left" or side == "top" or side == "bottom") and c or 0
   local r = (side == "all" or side == "right" or side == "top" or side == "bottom") and c or 0
@@ -395,7 +517,7 @@ local function ShapeTab(tab, side)
   if not (tab and tab.shape) then return end
   local round = cfg.shape == "round"
   local soft = round or #tab.flat == 0
-  local key = (soft and side or "flat") .. (tab:GetWidth() or 0) .. "x" .. (tab:GetHeight() or 0) .. Pixel()
+  local key = (soft and side or "flat") .. (tab:GetWidth() or 0) .. "x" .. (tab:GetHeight() or 0) .. Pixel() .. "r" .. (ROUND.radius or "")
   if tab.shapeKey == key then return end
   tab.shapeKey = key
   for _, t in ipairs(tab.flat) do t:SetShown(not round) end
@@ -408,13 +530,13 @@ end
 ns.ShapeTab = ShapeTab
 
 -- The "new messages" pair and the "Jump to present" pill: frosted glass. A window cannot blur
--- what is behind it, so the frost is faked: a pale base under a see-through colour, and a faint
+-- what is behind it, so the frost is faked: a pale base under a see-through color, and a faint
 -- sheen over the top half. Always rounded, whatever the window's shape.
 local PILL_H = 20
 local function FrostMake(btn)
   local f = {
     edge = Soft(btn, "BACKGROUND", 1, 10, true),    -- the pale base, which shows as a rim
-    body = Soft(btn, "BACKGROUND", 2, 9, true),     -- the colour, one pixel in
+    body = Soft(btn, "BACKGROUND", 2, 9, true),     -- the color, one pixel in
     gloss = btn:CreateTexture(nil, "BACKGROUND", nil, 3),
   }
   btn.frost = f
@@ -437,7 +559,7 @@ local function FrostPlace(btn, side)
   f.gloss:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", -inR, -floor(h * 0.45))
 end
 
--- base: the pale colour under it (r, g, b, a); body: the colour; sheen: how bright the top is.
+-- base: the pale color under it (r, g, b, a); body: the color; sheen: how bright the top is.
 local function FrostColor(btn, base, body, sheen)
   local f = btn.frost
   f.edge:SetColor(base[1], base[2], base[3], base[4])
@@ -445,7 +567,7 @@ local function FrostColor(btn, base, body, sheen)
   f.gloss:SetColorTexture(1, 1, 1, sheen)
 end
 
--- The accent colouring (the "new" half and the pills): a deep rim round a mostly opaque accent.
+-- The accent coloring (the "new" half and the pills): a deep rim round a mostly opaque accent.
 local function FrostAccent(btn)
   local th = ns.Theme()
   local ar, ag, ab = H(th.accent)
@@ -517,18 +639,14 @@ ns.TipAt = TipAt
 local function MiniButton(parent, text, w, h, onClick, tip)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(w, h)
-  local hl = b:CreateTexture(nil, "BACKGROUND")
-  hl:SetAllPoints()
-  hl:Hide()
-  b.hl = hl
+  b.hl = ns.Back(b)
   local fs = FS(b, 12, "dim")
   fs:SetPoint("CENTER", 0, 0)
   fs:SetJustifyH("CENTER")
   fs:SetText(text)
   b.fs = fs
   b:SetScript("OnEnter", function(self)
-    self.hl:SetColorTexture(unpack(ns.Theme().hover))
-    self.hl:Show()
+    self.hl:SetColor(unpack(ns.Theme().hover))
     if tip then
       TipAt(self)
       GameTooltip:SetText(tip)
@@ -536,7 +654,7 @@ local function MiniButton(parent, text, w, h, onClick, tip)
     end
   end)
   b:SetScript("OnLeave", function(self)
-    self.hl:Hide()
+    self.hl:SetColor(0, 0, 0, 0)
     GameTooltip:Hide()
   end)
   b:SetScript("OnClick", onClick)
@@ -574,7 +692,7 @@ end
 
 ns.TimeStr, ns.StripEscapes, ns.H = TimeStr, StripEscapes, H
 
--- Wrap occurrences of `name` in gold, but never inside a hyperlink or a colour code.
+-- Wrap occurrences of `name` in gold, but never inside a hyperlink or a color code.
 local function GoldName(body, name, goldHex, wholeWord)
   local low = body:lower()
   local out, pos = {}, 1
@@ -633,7 +751,7 @@ end
 -- Separators between speakers (Settings > Chat). A "group" is one speaker's run of
 -- messages in one channel (up to 5 minutes apart), or one channel's run of notices.
 --   line: a divider between groups      gap: a blank line between groups
---   name: a line beside the name        bar: a class-coloured edge on each message
+--   name: a line beside the name        bar: a class-colored edge on each message
 -- ---------------------------------------------------------------------------
 local function SameGroup(prev, rec)
   if not prev or prev.secret or rec.secret then return false end
@@ -642,7 +760,7 @@ local function SameGroup(prev, rec)
   return prev.author == rec.author and (rec.ts - prev.ts) < 300
 end
 
--- A strip of solid colour drawn inline with the text.
+-- A strip of solid color drawn inline with the text.
 local function Strip(height, width, hex)
   local r, g, b = H(hex)
   return format("|TInterface\\Buttons\\WHITE8X8:%d:%d:0:0:8:8:0:8:0:8:%d:%d:%d|t",
@@ -729,11 +847,19 @@ local function PlaceRules()
   local sep = cfg.separator
   if (sep == "line" or sep == "name") and smf:IsShown() then
     local width = smf:GetWidth() or 0
+    local _, foot, _, tall = smf:GetRect()
     for i = 1, #lines do
       local fs = lines[i]
       local entry = fs:IsShown() and LineEntry(i, fs)
       local left = entry and entry.bzRule
       local room = left and floor(width - 8 - left)
+      -- The game keeps rows that have gone above the chat and only clips their text, so
+      -- a line is drawn only while the middle of its row is inside the message area.
+      if room and foot then
+        local _, b, _, h = fs:GetRect()
+        local mid = b and not (issecret(b) or issecret(h)) and b + h / 2
+        if not (mid and mid > foot and mid < foot + tall) then room = nil end
+      end
       -- a line after a name needs some length to be worth drawing
       if room and room >= (left > 0 and 24 or 1) then
         n = n + 1
@@ -772,11 +898,18 @@ local function PlaceLook()
   local pw = comp:GetWidth() or 0
   local rw, lk = W.railW or 0, W.look
   local minimized = W.minimized and not W.slide
-  if lk and lk.round == round and lk.pill == pill and lk.cw == cw and lk.ch == ch and lk.pw == pw
+  local joined = round and ns.TopDrawerJoined and ns.TopDrawerJoined() or false
+  if lk and lk.round == round and lk.joined == joined and lk.pill == pill and lk.cw == cw and lk.ch == ch and lk.pw == pw
       and lk.rw == rw and lk.ph == COMP_H and lk.min == minimized then
     return
   end
-  W.look = { round = round, pill = pill, cw = cw, ch = ch, pw = pw, rw = rw, ph = COMP_H, min = minimized }
+  W.look = { round = round, pill = pill, cw = cw, ch = ch, pw = pw, rw = rw, ph = COMP_H, min = minimized,
+    joined = joined }
+  if W.grip then
+    local inside = ROUND.radius and max(0, ns.CornerRadius() * 0.3 - 2) or 0
+    W.grip:ClearAllPoints()
+    W.grip:SetPoint("BOTTOMRIGHT", -1 - inside, 1 + inside)
+  end
   if W.railTab then
     local rt = W.railTab
     rt:SetShown(not minimized)
@@ -787,10 +920,12 @@ local function PlaceLook()
     ShapeTab(rt, "all")
   end
   if round then
-    PlaceRounded(W.roundWin, chrome, 0, 0, cw, ch)
-    PlaceRounded(W.roundHead, W.head, 0, 0, cw, HEAD_H)
-    PlaceRounded(W.roundWashTop, chrome, 0, 0, cw, ch)
-    PlaceRounded(W.roundWashBottom, chrome, 0, 0, cw, ch)
+    -- the activity panel carries on from one edge: square there, so the two read as one
+    local keep = joined == "UP" and "bottom" or joined == "DOWN" and "top" or nil
+    PlaceRounded(W.roundWin, chrome, 0, 0, cw, ch, keep)
+    PlaceRounded(W.roundHead, W.head, 0, 0, cw, HEAD_H, nil, joined == "UP")
+    PlaceRounded(W.roundWashTop, chrome, 0, 0, cw, ch, keep)
+    PlaceRounded(W.roundWashBottom, chrome, 0, 0, cw, ch, keep)
   else
     HideRounded(W.roundWashTop)
     HideRounded(W.roundWashBottom)
@@ -826,13 +961,17 @@ local function ReactionLine(rec, th, edge)
 end
 
 -- Your own messages are whisper pink in every chat; whispers you receive are the
--- normal text colour. Returns nil to leave a line as it is.
+-- normal text color. Returns nil to leave a line as it is.
 local SENT = { WHISPER_INFORM = true, BN_WHISPER_INFORM = true }
 local RECEIVED = { WHISPER = true, BN_WHISPER = true }
 local GUILD_GREEN = { 0.25, 1, 0.25 }     -- the game's guild chat green
 
 local function MessageColor(rec, th)
+  -- a chat given its own color; a copy in a feed keeps the color of where it was said
+  local picked = cfg.chatColors[rec.from or rec.convKey]
+  if picked and not (SENT[rec.etype] or rec.mine) then return H(picked) end
   if rec.etype == "GUILD" and rec.kind == "speech" and not rec.mine then
+    if th.guild then return H(th.guild) end       -- a custom theme's own
     local info = _G.ChatTypeInfo and _G.ChatTypeInfo.GUILD
     if info and info.r then return info.r, info.g, info.b end
     return GUILD_GREEN[1], GUILD_GREEN[2], GUILD_GREEN[3]
@@ -919,7 +1058,7 @@ local function RenderRec(rec, prev)
     local body = Highlight(rec, th)
     body = FaceSwap(body)
     local bar = rec.mention and cfg.fancy ~= false and MENTION_BAR or ""
-    -- side bar style: a class-coloured edge (gold for a mention) instead of the mention bar
+    -- side bar style: a class-colored edge (gold for a mention) instead of the mention bar
     local edge = ""
     if sep == "bar" then
       edge = Strip(cfg.fontSize, 2, rec.mention and th.gold or ns.ClassHex(rec.class) or th.dim) .. " "
@@ -999,6 +1138,7 @@ function ns.RenderAll()
   local smf = W.smf
   if not smf then return end
   if ns.RenderTopDrawer then ns.RenderTopDrawer() end   -- same theme, font and name settings
+  if ns.SecondRender then ns.SecondRender() end
   smf:Clear()
   W.lastRec, W.newAt = nil, nil
 
@@ -1195,8 +1335,11 @@ local function ChannelTooltip(conv)
 
   if command then
     GameTooltip:AddLine("Talk here from anywhere: " .. command, 0.5, 0.8, 1, true)
+  elseif conv.custom then
+    local def = ns.CustomFeed(conv.key)
+    if def then GameTooltip:AddLine("Shows " .. ns.FeedSummary(def) .. ".", 1, 1, 1, true) end
   elseif conv.feed then
-    GameTooltip:AddLine("Read only. Choose what shows here in Settings > Feeds.", 0.5, 0.8, 1, true)
+    GameTooltip:AddLine("You can type while reading it. Sorting is in Settings > Feeds.", 0.5, 0.8, 1, true)
   end
   if conv.mention > 0 then
     GameTooltip:AddLine(conv.mention .. (conv.mention == 1 and " message" or " messages") .. " for you", 1, 0.4, 0.4)
@@ -1211,9 +1354,13 @@ local function ChannelTooltip(conv)
     GameTooltip:AddLine(conv.isWhisper and "Muted: no glow, count or pop-up."
       or "Muted: no glow or count, except for your name.", 0.6, 0.6, 0.6, true)
   end
-  GameTooltip:AddLine(MultiKey()[1] .. "-click: add to / remove from the combined view", 0.5, 0.5, 0.5)
+  if not conv.custom then
+    GameTooltip:AddLine(MultiKey()[1] .. "-click: add to / remove from the combined view", 0.5, 0.5, 0.5)
+  end
   local mute = muted and "unmute" or "mute"
-  if conv.key:find("^w:") then
+  if conv.custom then
+    GameTooltip:AddLine("Right-click: edit this feed", 0.5, 0.5, 0.5)
+  elseif conv.key:find("^w:") then
     GameTooltip:AddLine("Right-click: invite, " .. mute .. ", close and more", 0.5, 0.5, 0.5)
   elseif ns.GROUP_CHATS[conv.key] then
     GameTooltip:AddLine("Right-click: " .. mute .. " or close", 0.5, 0.5, 0.5)
@@ -1233,7 +1380,7 @@ local function GetRow(i)
   row.slot = slot
   row.bg = row:CreateTexture(nil, "BACKGROUND")
   row.bg:SetAllPoints()
-  row.pill = Rounded(row, "BACKGROUND", 0, nil, ROUND_ROW)       -- the rounded look's selection
+  row.pill = Rounded(row, "BACKGROUND", 0, nil, "row")          -- the rounded look's selection
   -- soft glow behind rows with messages waiting; it pulses for mentions and whispers
   row.glow = row:CreateTexture(nil, "BACKGROUND", nil, 1)
   row.glow:SetTexture("Interface\\AddOns\\Blizzcord\\media\\glow.tga")
@@ -1255,7 +1402,7 @@ local function GetRow(i)
   row.cb = CreateFrame("Button", nil, row)
   row.cb:SetSize(16, ROW_H)
   row.cb:SetPoint("LEFT", 4, 0)
-  -- round indicator: a ring that fills with the channel colour when the channel is selected
+  -- round indicator: a ring that fills with the channel color when the channel is selected
   row.cbBox = row.cb:CreateTexture(nil, "ARTWORK")
   row.cbBox:SetTexture("Interface\\AddOns\\Blizzcord\\media\\ring.tga")
   row.cbBox:SetSize(11, 11)
@@ -1299,6 +1446,7 @@ local function GetRow(i)
     if not self.conv then return end
     if button == "RightButton" then
       local c = self.conv
+      if c.custom then return ns.EditFeed(ns.CustomFeed(c.key).id) end
       local person ={ conv = c.key, label = c.label, who = c.who, battleNet = c.battleNet, battleTag = c.battleTag }
       -- without a menu system, right-click closes what can close and mutes the rest
       if not (ns.OpenNameMenu and ns.OpenNameMenu(W.rail, person)) then
@@ -1306,7 +1454,7 @@ local function GetRow(i)
       end
     elseif MultiKey()[2]() then
       ns.ToggleSelected(self.conv.key)
-    elseif ns.SelectedCount() == 1 and W.active == self.conv.key then
+    elseif W.active == self.conv.key and (ns.SelectedCount() == 1 or self.conv.custom) then
       ns.ResetSend()          -- clicking the selected channel again: send here again
     else
       ns.SetActive(self.conv.key)
@@ -1338,7 +1486,7 @@ local function GetRow(i)
     GameTooltip:Hide()
     if self.hovered then
       self.hovered = nil
-      if self.conv and not W.selected[self.conv.key] then self.bg:Hide() end
+      if self.conv and not ns.Picked(self.conv.key) then self.bg:Hide() end
     end
   end)
   W.rows[i] = row
@@ -1446,7 +1594,7 @@ local function FillRow(row, conv)
   local th = ns.Theme()
   row.conv = conv
   row.hovered = nil
-  local active = W.selected[conv.key] and true or false
+  local active = ns.Picked(conv.key)
   local chex = ns.RGB2Hex(conv.color[1], conv.color[2], conv.color[3])
   local cr, cg, cb = conv.color[1], conv.color[2], conv.color[3]
   local away = conv.unavailable and true or false      -- not joined right now: greyed out, selection kept
@@ -1468,7 +1616,7 @@ local function FillRow(row, conv)
     row.cb:Hide()
   end
   if active and cfg.shape == "round" then
-    -- a rounded highlight across the panel; the filled circle carries the channel's colour
+    -- a rounded highlight across the panel; the filled circle carries the channel's color
     row.bg:Hide()
     row.bar:Hide()
     row.pill:SetColor(unpack(th.activebg))
@@ -1477,7 +1625,7 @@ local function FillRow(row, conv)
     HideRounded(row.pill)
     row.bg:SetColorTexture(unpack(th.activebg))
     row.bg:Show()
-    row.bar:SetColorTexture(cr, cg, cb, 1)     -- selected rows carry their own colour
+    row.bar:SetColorTexture(cr, cg, cb, 1)     -- selected rows carry their own color
     row.bar:Show()
   else
     HideRounded(row.pill)
@@ -1508,7 +1656,7 @@ local function FillRow(row, conv)
     row.label:Show()
     row.tag:Hide()
     if active then
-      -- selected: tag and name both in the channel colour (the same colour as its chat tag)
+      -- selected: tag and name both in the channel color (the same color as its chat tag)
       row.label:SetText(format("%s  %s", conv.tag, RailName(conv)))
       row.label:SetTextColor(cr, cg, cb)
     else
@@ -1632,8 +1780,10 @@ function ns.SetHidden(key, hide)
   ns.SetEntry("hidden", key, hide or nil)
   local conv = ns.convs[key]
   if conv then ns.MarkSeen(conv) end
-  if hide and W.selected[key] then
-    if ns.SelectedCount() > 1 then
+  -- (a chat the open feed holds stays on screen with it, listed or not)
+  local feed = ns.OpenFeed()
+  if hide and W.selected[key] and not (feed and feed.key ~= key) then
+    if ns.SelectedCount() > 1 and not feed then
       ns.ToggleSelected(key)
     else
       for _, g in ipairs(ns.GROUP_ORDER) do
@@ -1736,7 +1886,7 @@ function ns.RefreshRail()
       for _, c in ipairs(list) do
         listed[#listed + 1] = c
         -- what you are reading stays in view even when its category is folded
-        local stays = W.selected[c.key]
+        local stays = ns.Picked(c.key)
         if stays or open > 0 then
           local it = Item()
           it.conv = c
@@ -1819,6 +1969,7 @@ ns.OnConvListChanged = function()
   W.railDirty = true
   W.listChanged = true
   if ns.TopDrawerDirty then ns.TopDrawerDirty() end
+  if ns.SecondDirty then ns.SecondDirty() end
   -- a selected channel came back (or dropped out): re-evaluate where the input line sends
   local sig = ""
   for k in pairs(W.selected or {}) do
@@ -1890,6 +2041,8 @@ local function DrawerSide()
 end
 
 local function DrawerWidth(which)
+  -- the settings are not scaled with the window: their width in the window's own measure
+  if which == "settings" then return ns.SettingsWidth() / Ratio() end
   if which ~= "search" then return MEMBERS_W end
   local left, right, screen = W.win:GetLeft(), W.win:GetRight(), UIParent:GetRight()
   local room = SEARCH_W
@@ -1912,9 +2065,11 @@ local function PlaceDrawer()
     pane:SetPoint(foot, win, out and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, 0)
     pane:SetWidth(max(1, cur))
     -- shrinks with the window
-    pane:SetShown(cur > 0 and (pane == find) == (W.drawerWhich == "search") and (not W.minimized or W.slide ~= nil))
+    pane:SetShown(cur > 0 and W.drawerWhich == (pane == find and "search" or "members") and (not W.minimized or W.slide ~= nil))
   end
   W.searchBody:SetWidth(DrawerWidth("search"))
+  -- the settings stay out while the window is minimized
+  if ns.PlaceSettingsPane then ns.PlaceSettingsPane(W.drawerWhich == "settings" and cur or 0, side) end
 
   local x = out and cur or -cur
   findTab:ClearAllPoints()
@@ -1940,17 +2095,46 @@ local function PlaceDrawer()
   W.findTex:SetVertexColor(H(W.searchShown and th.text or th.dim))
   tab:SetShown(not W.minimized and not W.slide)
   findTab:SetShown(not W.minimized and not W.slide)
+  -- the gear, under the other two. Minimized, it is the only one left, beside what remains.
+  local gear = W.gearTab
+  local small = W.minimized and not W.slide
+  gear:ClearAllPoints()
+  gear:SetPoint(corner, win, edge, (small and W.drawerWhich ~= "settings") and 0 or x,
+    small and -(HEAD_H + COMP_H - FIND_H) / 2 or -(HEAD_H + 6 + FIND_H + 4 + 44 + 4))
+  gear:SetShown(not W.slide)
+  -- open, its picture is the same arrow as the search tab's: back towards the window
+  local face = W.settingsShown and (out and "in-left" or "in-right") or "gear"
+  if W.gearMode ~= face then
+    W.gearMode = face
+    if face == "gear" then
+      W.gearTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\gear.tga")
+      W.gearTex:SetRotation(0)
+    else
+      W.gearTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
+      W.gearTex:SetRotation(out and math.pi / 2 or -math.pi / 2)
+    end
+  end
+  W.gearTex:SetVertexColor(H(W.settingsShown and th.text or th.dim))
   ShapeTab(tab, out and "right" or "left")
   ShapeTab(findTab, out and "right" or "left")
-  -- on the search drawer's edge the tabs have to be as far forward as it is
-  local strata = W.drawerWhich == "search" and "HIGH" or "MEDIUM"
+  ShapeTab(gear, out and "right" or "left")
+  -- on the search or settings drawer's edge the tabs have to be as far forward as it is
+  local strata = (W.drawerWhich == "search" or W.drawerWhich == "settings") and "HIGH" or "MEDIUM"
   tab:SetFrameStrata(strata)
   findTab:SetFrameStrata(strata)
+  gear:SetFrameStrata(strata)
 end
+ns.PlaceDrawer = PlaceDrawer
 
 local function AnimateDrawer(dt)
-  local want = (W.searchShown and "search") or (W.membersShown and "members") or nil
+  local want = (W.searchShown and "search") or (W.settingsShown and "settings")
+    or (W.membersShown and "members") or nil
   local cur = W.drawerCur or 0
+  -- the window is being scaled: the settings keep their size, so keep up at once
+  if W.scaleTo and cur > 0 and want == "settings" and W.drawerWhich == "settings" then
+    W.drawerCur = DrawerWidth("settings")
+    return PlaceDrawer()
+  end
   if cur == 0 and W.drawerWhich ~= want then W.drawerWhich = want end
   local target = (want and W.drawerWhich == want) and DrawerWidth(want) or 0
   if cur == target then
@@ -1969,15 +2153,15 @@ end
 -- Settings > Window: which side the search and recent speakers panels use.
 function ns.ApplyPanelSide()
   if not W.win then return end
-  W.findMode = nil
+  W.findMode, W.gearMode = nil, nil
   PlaceDrawer()
-  if ns.PlaceSettings then ns.PlaceSettings() end
 end
 
 -- Room taken beside the window on the given side (used to place the settings panel).
 function ns.SideInset(side)
-  if W.minimized or DrawerSide() ~= side then return 0 end
-  local which = (W.searchShown and "search") or (W.membersShown and "members")
+  if DrawerSide() ~= side then return 0 end
+  if W.minimized then return W.settingsShown and TAB_W + DrawerWidth("settings") or TAB_W end
+  local which = (W.searchShown and "search") or (W.settingsShown and "settings") or (W.membersShown and "members")
   return TAB_W + (which and DrawerWidth(which) or 0)
 end
 local function SetRailWidth(w)
@@ -2053,25 +2237,50 @@ local function CloseSearch()
   ns.SearchBlur()
 end
 
+-- The settings drawer is on its way out of use (the others are about to take its place).
+local function LeaveSettings()
+  if not W.settingsShown then return end
+  W.settingsShown = false
+  ns.SettingsLeft()
+end
+
+function ns.SetSettingsShown(on)
+  if on then
+    if W.searchShown then CloseSearch() end
+    W.settingsShown, W.membersShown = true, false       -- one drawer at a time
+  else
+    LeaveSettings()
+  end
+  PlaceDrawer()
+end
+
+-- Closed at once (Esc): nothing left to roll in.
+function ns.SettingsGone()
+  if not W.settingsShown then return end
+  LeaveSettings()
+  if W.drawerWhich == "settings" then W.drawerCur, W.drawerWhich = 0, nil end
+  PlaceDrawer()
+end
+
 function ns.SetMembersShown(on, user)
   W.membersShown = on and true or false
   if W.membersShown and W.searchShown then CloseSearch() end
+  if W.membersShown then LeaveSettings() end
   if user then ns.Set("members", W.membersShown) end
   PlaceDrawer()
   if W.membersShown then ns.RefreshMembers() end
-  if ns.PlaceSettings then ns.PlaceSettings() end
 end
 
 -- Opening search rolls the members in first (your saved choice for them is kept).
 function ns.SetSearchShown(on)
   if on then
+    LeaveSettings()
     W.searchShown, W.membersShown = true, false
     ns.SearchRefresh()
   else
     CloseSearch()
   end
   PlaceDrawer()
-  if ns.PlaceSettings then ns.PlaceSettings() end
 end
 
 -- The magnifier tab and /blizzcord search. With words, look them up.
@@ -2091,7 +2300,11 @@ end
 function ns.ApplyLock()
   if W.grip then W.grip:SetShown(not cfg.locked and not W.minimized and not W.slide) end
   if W.split then W.split:SetShown(not cfg.locked and W.railOpen) end
+  if W.lockTex then
+    W.lockTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\" .. (cfg.locked and "lock.tga" or "unlock.tga"))
+  end
   if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
+  if ns.SecondPlace then ns.SecondPlace() end
 end
 
 -- ---------------------------------------------------------------------------
@@ -2219,6 +2432,12 @@ function ns.UpdateHeader()
     return
   end
   local count = ns.SelectedCount()
+  if conv.custom then
+    W.title:SetText(conv.label)
+    local def = ns.CustomFeed(conv.key)
+    W.topic:SetText(def and ns.FeedSummary(def) or "")
+    return
+  end
   if count > 1 then
     local names = {}
     for key in pairs(W.selected) do
@@ -2255,6 +2474,10 @@ function ns.SetActive(key, auto)
   W.active = key
   W.newMark, W.newSeen = conv.since, nil
   ns.MarkSeen(conv)
+  if conv.custom then
+    ns.FeedUsed(key)
+    ns.FillFeed()
+  end
   ns.UpdateHeader()
   ns.RenderAll()
   ns.MarkRailDirty()
@@ -2265,6 +2488,7 @@ end
 
 -- What the user picked is remembered (per character) and restored at login.
 function ns.SaveSelection()
+  if ns.OpenFeed() then return ns.SelectionSave(W.active, { W.active }) end
   local keys = {}
   for k in pairs(W.selected) do keys[#keys + 1] = k end
   table.sort(keys)
@@ -2320,6 +2544,10 @@ function ns.RestoreSelection(final, interim)
   end
   W.newMark = nil
   W.active = ns.convs[sel.active] and sel.active or keys[1]
+  if ns.OpenFeed() then
+    ns.FeedUsed(W.active)
+    ns.FillFeed()
+  end
   if complete then
     W.userPicked = true
     W.pendingSel = nil
@@ -2336,6 +2564,8 @@ end
 function ns.ToggleSelected(key)
   local conv = ns.convs[key]
   if not conv or not W.win then return end
+  -- a feed is read by itself: picking anything from one, or one itself, just goes there
+  if conv.custom or ns.OpenFeed() then return ns.SetActive(key) end
   W.userPicked = true
   if W.selected[key] then
     if ns.SelectedCount() <= 1 then return end
@@ -2365,6 +2595,12 @@ function ns.MaybeDefaultGuild()
 end
 
 ns.OnConvClosed = function(key)
+  if key == W.active and key:find("^f:") then       -- the feed you were reading was deleted
+    for _, g in ipairs(ns.GROUP_ORDER) do
+      local first = ns.GroupList(g)[1]
+      if first then return ns.SetActive(first.key) end
+    end
+  end
   if W.selected[key] then
     W.selected[key] = nil
     W.newMark = nil
@@ -2484,7 +2720,7 @@ function ns.RefreshMembers()
       end
     end
   elseif conv then
-    local seen, h = {}, conv.history
+    local seen, h = {}, conv.custom and ViewRecords(80) or conv.history
     for i = #h, max(1, #h - 80), -1 do
       local r = h[i]
       if r.kind == "speech" and r.author and not seen[r.author] then
@@ -2511,12 +2747,7 @@ end
 local TOAST_H, TOAST_MAX = 36, 3
 
 local function ToastReflow()
-  local above = ns.TopDrawerInset and ns.TopDrawerInset() or 0
-  for slot = 1, #W.toasts do
-    local t = W.toasts[#W.toasts - slot + 1]   -- newest sits lowest
-    t:ClearAllPoints()
-    t:SetPoint("BOTTOMLEFT", W.win, "TOPLEFT", 0, above + 4 + (slot - 1) * (TOAST_H + 4))
-  end
+  ns.PlaceToasts(W.toasts, TOAST_H)          -- Alerts.lua knows where they go
 end
 ns.ReflowToasts = function() if W.toasts then ToastReflow() end end
 
@@ -2533,7 +2764,7 @@ end
 local function ToastColors(t)
   local th = ns.Theme()
   local r, g, b = H(th.win)
-  t.bg:SetColorTexture(r, g, b, 0.97)
+  t.bg:SetColor(r, g, b, 0.97)
   TintWash(t.washTop, t.washBottom, th, 0.97)
   t.title:SetTextColor(H(th.text))
   t.body:SetTextColor(H(th.dim))
@@ -2543,23 +2774,19 @@ local function GetToast()
   local t = table.remove(W.toastPool)
   if t then return t end
   t = CreateFrame("Button", nil, UIParent)
-  t:SetSize(max(260, min(360, cfg.width - 20)), TOAST_H)
+  t:SetSize(ns.ToastWidth(), TOAST_H)
   t:SetFrameStrata("HIGH")
   t:SetClampedToScreen(true)
-  t.bg = t:CreateTexture(nil, "BACKGROUND")
-  t.bg:SetAllPoints()
-  t.washTop, t.washBottom = MakeWash(t, 1)
+  -- a card of its own, following the theme's roundness (laid out in Alerts.lua)
+  t.bg = Rounded(t, "BACKGROUND", -2, nil, "card")
+  t.washTop = Rounded(t, "BACKGROUND", 1, nil, "card", nil, "top")
+  t.washBottom = Rounded(t, "BACKGROUND", 1, nil, "card", nil, "bottom")
   t.stripe = t:CreateTexture(nil, "ARTWORK")
-  t.stripe:SetPoint("TOPLEFT")
-  t.stripe:SetPoint("BOTTOMLEFT")
   t.stripe:SetWidth(3)
   t.title = FS(t, 12, "text", "")
-  t.title:SetPoint("TOPLEFT", 10, -5)
-  t.title:SetPoint("RIGHT", -6, 0)
   t.title:SetWordWrap(false)
   t.body = FS(t, 11, "dim", "")
   t.body:SetPoint("TOPLEFT", t.title, "BOTTOMLEFT", 0, -2)
-  t.body:SetPoint("RIGHT", -6, 0)
   t.body:SetWordWrap(false)
   t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   t:SetScript("OnClick", function(self, button)
@@ -2567,7 +2794,7 @@ local function GetToast()
     ToastRemove(self)
     if button == "LeftButton" and key and ns.convs[key] then
       if W.minimized then ns.SetMinimized(false, true) end
-      ns.SetActive(key)
+      if not ns.GoTo(key) then ns.SetActive(key) end
       ns.Wake()
     end
   end)
@@ -2614,20 +2841,41 @@ ns.OnRecord = function(conv, rec)
   if not W.win or conv.key == "hidden" then return end
   -- before the "hidden from the list" check: the top drawer can watch those too
   if ns.TopDrawerRecord then ns.Safe(ns.TopDrawerRecord, conv, rec) end
+  if ns.SecondRecord then ns.Safe(ns.SecondRecord, conv, rec) end
+  local joined = ns.FeedTake(conv)                -- the first line of a chat the open feed holds
+  if joined then ns.RenderAll() end
+  -- your own message, just typed: go where you can see it
+  if rec.mine and not (rec.old or rec.from) and ns.sentAt and GetTime() - ns.sentAt < 10 then
+    ns.sentAt = nil
+    if ns.FollowSent(conv, rec) then
+      W.railDirty = true
+      return
+    end
+  end
   local active = W.selected[conv.key] and true or false
   local isWhisper = conv.key:find("^w:") ~= nil or conv.key == "whisperx"
-  if cfg.hidden[conv.key] then return end     -- hidden channels: no counts, pop-ups or wake-ups
-  local inDrawer = ns.TopDrawerShows and ns.TopDrawerShows(conv)
+  -- Hidden from the list: nothing is counted or announced, unless one of your feeds holds
+  -- it. Then it counts there.
+  local count = conv
+  if cfg.hidden[conv.key] and not active then
+    count = ns.FeedFor(conv.key)
+    if not count then return end
+    -- a copy of a line that is already counted (on its own row, or in this feed)
+    if rec.from and (not cfg.hidden[rec.from] or ns.FeedHolds(count, rec.from)) then return end
+  end
+  -- on screen beside the chat: in the activity panel, or in the second window
+  local inDrawer = (ns.TopDrawerShows and ns.TopDrawerShows(conv)) or (ns.SecondShows and ns.SecondShows(conv))
   -- a copy in a feed counts as seen if you can see it where it was said
   local seen = false
   if rec.from then
     local origin = ns.convs[rec.from]
     seen = origin ~= nil and ((W.selected[rec.from] and not W.idle and not W.minimized)
-      or (ns.TopDrawerShows and ns.TopDrawerShows(origin))) and true or false
+      or (ns.TopDrawerShows and ns.TopDrawerShows(origin))
+      or (ns.SecondShows and ns.SecondShows(origin))) and true or false
   end
-  local muted = cfg.muted[conv.key]
+  local muted = cfg.muted[conv.key] or (count ~= conv and cfg.muted[count.key])
   if active then
-    if not ns.IsRepeat(rec, function(key) return W.selected[key] end) then
+    if not joined and not ns.IsRepeat(rec, function(key) return W.selected[key] end) then
       -- the first line to arrive while minimized is where you left off
       if W.minimized and not W.awayMarked and not (rec.mine or rec.old or inDrawer) then
         W.awayMarked, W.newMark = true, rec
@@ -2637,13 +2885,13 @@ ns.OnRecord = function(conv, rec)
       end
     end
   elseif not rec.old and not inDrawer and not seen then
-    if not rec.mine then conv.since = conv.since or rec end
+    if not rec.mine then count.since = count.since or rec end
     local forMe = (rec.mention and (not rec.from or conv.key == "mentions")) or (isWhisper and not rec.mine)
     -- muted: only your name, in a channel, still counts
     if muted then forMe = rec.byName and not rec.from and not isWhisper end
     if forMe or not muted then
-      conv.unread = conv.unread + 1
-      if forMe then conv.mention = conv.mention + 1 end
+      count.unread = count.unread + 1
+      if forMe then count.mention = count.mention + 1 end
     end
   end
   W.railDirty = true
@@ -2865,6 +3113,8 @@ function ns.SetupEditBoxes()
           ns.Safe(ns.GrowComposer, self)
         end)
         eb:HookScript("OnHide", function(self) ns.Safe(ns.GrowComposer, self) end)
+        -- (after the game's own handler has sent it: see ns.FollowSent)
+        eb:HookScript("OnEnterPressed", function() ns.sentAt = GetTime() end)
       end
     end
   end
@@ -2913,6 +3163,7 @@ end
 -- Only the edit box's own chat-type attributes are written (no hooks).
 -- ---------------------------------------------------------------------------
 local function SelectionSig()
+  if ns.OpenFeed() then return W.active end       -- a feed remembers, whatever is in it
   local keys = {}
   for k in pairs(W.selected) do keys[#keys + 1] = k end
   table.sort(keys)
@@ -2942,20 +3193,46 @@ local TARGET_OF = {
   say = "SAY", party = "PARTY", raid = "RAID", instance = "INSTANCE_CHAT", guild = "GUILD", officer = "OFFICER",
 }
 
+-- How a message to one conversation is addressed; nil for one you can't speak in.
+function ns.TargetFor(conv)
+  if not conv then return nil end
+  -- Always Battle.net for a Battle.net chat: a reply must never fall through to Say.
+  if conv.battleNet then
+    return "BN_WHISPER:" .. (ns.BNetName(conv.battleTag) or conv.who or conv.label)
+  end
+  local t = TARGET_OF[conv.key]
+  if not t and conv.chIndex and not conv.unavailable then t = "CHANNEL:" .. conv.chIndex end
+  if not t and conv.isWhisper and conv.who then t = "WHISPER:" .. conv.who end
+  return t
+end
+
+-- In a feed: the chat you last spoke in if the feed holds it, else the first one in it you
+-- can speak in. A feed of nothing but notices sends where you last spoke.
+local function FeedTargetOf(feed)
+  local last = ns.lastSent
+  local def = ns.CustomFeed(feed.key)
+  if def then
+    if last and def.keys[last.key] and TargetUsable(last.target) then return last.target end
+    for _, key in ipairs({ "guild", "party", "raid", "instance", "officer", "say" }) do
+      local t = def.keys[key] and TARGET_OF[key] or nil
+      if t and TargetUsable(t) then return t end
+    end
+    for _, c in ipairs(ns.GroupList("Channels", true)) do
+      local t = def.keys[c.key] and ns.TargetFor(c)
+      if t and TargetUsable(t) then return t end
+    end
+  end
+  if last and TargetUsable(last.target) then return last.target end
+  return TargetUsable("GUILD") and "GUILD" or "SAY"
+end
+
 local function DefaultTarget()
+  local feed = ns.OpenFeed()
+  if feed then return FeedTargetOf(feed) end
   if ns.SelectedCount() == 1 then
     local conv = ns.convs[W.active]
-    local t
-    -- Always Battle.net for a Battle.net chat: a reply must never fall through to Say.
-    if conv and conv.battleNet then
-      return "BN_WHISPER:" .. (ns.BNetName(conv.battleTag) or conv.who or conv.label)
-    end
-    if conv then
-      t = TARGET_OF[conv.key]
-      if not t and conv.chIndex and not conv.unavailable then t = "CHANNEL:" .. conv.chIndex end
-      if not t and conv.isWhisper and conv.who then t = "WHISPER:" .. conv.who end
-    end
-    if t and TargetUsable(t) then return t end
+    local t = ns.TargetFor(conv)
+    if t and (conv.battleNet or TargetUsable(t)) then return t end
   end
   return "SAY"
 end
@@ -3009,6 +3286,14 @@ end
 
 function ns.ResetSend()
   ns.SendSet(SelectionSig(), nil)
+  W.sendDirty = true
+end
+
+function ns.SendForget() ns.SendSet(SelectionSig(), nil) end
+
+function ns.SendRemember(target)
+  if not target or target:find("^BN_WHISPER") then return end
+  ns.SendSet(SelectionSig(), target ~= DefaultTarget() and target or nil)
   W.sendDirty = true
 end
 
@@ -3096,6 +3381,7 @@ local function SendTick()
     end
     W.sendApplied = t
     W.sendDirty = false
+    ns.ShowTarget(t)
     return
   end
   -- Did the user change it (a "/g ..." message made Guild the sticky type)? Remember it.
@@ -3104,6 +3390,7 @@ local function SendTick()
   local ok, cur = pcall(ReadTarget, eb)
   if ok and cur and cur ~= W.sendApplied then
     W.sendApplied = cur
+    ns.ShowTarget(cur)
     if cur:find("^BN_WHISPER") then return end      -- never remembered: the name code changes
     if cur == DefaultTarget() then ns.SendSet(SelectionSig(), nil) else ns.SendSet(SelectionSig(), cur) end
   end
@@ -3189,7 +3476,8 @@ end
 local function IdleCheck(dt)
   if W.idleMin and not W.minimized then W.idleMin = nil end       -- brought back by hand
   -- instance mode has the window while you are inside: idle leaves it alone
-  if W.inst or not (cfg.fade or cfg.idleCollapse or cfg.idleMinimize) or (W.minimized and not W.idleMin) then
+  if cfg.idleOn == false or W.inst or not (cfg.fade or cfg.idleCollapse or cfg.idleMinimize)
+      or (W.minimized and not W.idleMin) then
     if W.idle then ns.Wake() end
     W.idleFor = 0
     return
@@ -3197,10 +3485,12 @@ local function IdleCheck(dt)
   local active = W.win:IsMouseOver()
   if not active and ns.SettingsOpen and ns.SettingsOpen() then active = true end
   if not active and ns.CopyOpen and ns.CopyOpen() then active = true end
+  if not active and ns.SecondMouseOver and ns.SecondMouseOver() then active = true end
   if not active and W.searchShown then active = true end      -- reading results: stay bright
   if not active and W.chrome:IsShown() then
     active = (W.members:IsShown() and W.members:IsMouseOver()) or (W.sideTab:IsShown() and W.sideTab:IsMouseOver())
       or (W.searchPane:IsShown() and W.searchPane:IsMouseOver()) or (W.findTab:IsShown() and W.findTab:IsMouseOver())
+      or (W.gearTab:IsShown() and W.gearTab:IsMouseOver())
       or (ns.TopDrawerMouseOver and ns.TopDrawerMouseOver())
   end
   if not active then
@@ -3351,6 +3641,7 @@ local function Tick(self, dt)
   if W.railDrag then DragRail() end
   AnimateDrawer(dt)
   if ns.TopDrawerTick then ns.Safe(ns.TopDrawerTick, step) end
+  if ns.SecondTick then ns.Safe(ns.SecondTick) end
   if #W.toasts > 0 then ToastTick() end
   ns.Safe(PlaceRules)
 
@@ -3368,6 +3659,10 @@ local function Tick(self, dt)
   end
   if W.listChanged then
     W.listChanged = false
+    if ns.FillFeed() then
+      ns.RenderAll()
+      ns.ApplySendTarget()
+    end
     if ns.SettingsOpen and ns.SettingsOpen() then ns.RefreshSettings() end
   end
   IdleCheck(d)
@@ -3408,13 +3703,29 @@ end
 -- ---------------------------------------------------------------------------
 -- Theme / settings application
 -- ---------------------------------------------------------------------------
+-- The window's corner radius, from 0 (square) up; nil is the built in look.
+function ns.SetCorners(radius)
+  if type(radius) ~= "number" or radius == 12 then radius = nil end
+  if radius == ROUND.radius then return end
+  ROUND.radius = radius
+  ROUND.stamp = ROUND.stamp + 1
+  W.look = nil                                    -- PlaceLook lays the window out again
+  for _, box in ipairs(ROUND.boxes) do box:Place() end
+  if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
+  if ns.SecondPlace then ns.SecondPlace() end
+  if ns.ReflowToasts then ns.ReflowToasts() end
+end
 function ns.ApplyTheme()
   if not W.win then return end
+  ns.SetCorners(ns.Theme().corners)
   ns.ClearIconCache()
+  ns.PaintConvs()                                 -- before anything that writes their tags
   ApplyColors()
   local th = ns.Theme()
   ApplyFrost()
-  W.gearTex:SetVertexColor(H(th.dim))
+  W.gearTex:SetVertexColor(H(W.settingsShown and th.text or th.dim))
+  W.lockTex:SetVertexColor(H(th.dim))
+  ns.PaintIdleSwitch()
   W.copyTex:SetVertexColor(H(th.dim))
   if W.archTex then W.archTex:SetVertexColor(H(th.dim)) end
   W.railTab.arrow:SetVertexColor(H(th.dim))
@@ -3440,6 +3751,7 @@ function ns.ApplyFont()
   end
   W.smf:SetFont(path, cfg.fontSize, "")
   if ns.TopDrawerFont then ns.TopDrawerFont(path) end
+  if ns.SecondFont then ns.SecondFont(path) end
   ns.SetupEditBoxes()
 end
 
@@ -3471,6 +3783,7 @@ local function ScaleNow(scale)
   end
   PlaceDrawer()
   if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
+  if ns.SecondPlace then ns.SecondPlace() end
   W.look = nil
 end
 
@@ -3497,7 +3810,7 @@ function ns.StepScale(dt)
   if math.abs(d) < 0.004 then
     W.scaleTo = nil
     ScaleNow(to)
-    if ns.PlaceSettings then ns.PlaceSettings() end      -- the settings catch up once it has settled
+    PlaceDrawer()                                        -- the settings catch up once it has settled
   else
     ScaleNow(cur + d * min(1, (dt or 0.016) * 14))
   end
@@ -3576,7 +3889,7 @@ local function ApplyLook()
   for _, t in ipairs(W.hard) do t:SetShown(not round) end
   for _, t in ipairs(W.square) do t:SetShown(not round) end
   W.railBg:SetShown(not round)
-  W.sideTab.shapeKey, W.findTab.shapeKey = nil, nil
+  W.sideTab.shapeKey, W.findTab.shapeKey, W.gearTab.shapeKey = nil, nil, nil
   PlaceDrawer()
   if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
   if ns.RefreshRail then ns.RefreshRail() end
@@ -3693,15 +4006,72 @@ function ns.BuildWindow()
     arch:SetPoint("RIGHT", copy, "LEFT", -2, 0)
     before = arch
   end
-  W.btnSettings, W.gearTex = IconButton("gear.tga", 13, "Settings", function() ns.ToggleSettings() end)
-  W.btnSettings:SetPoint("RIGHT", before, "LEFT", -2, 0)
+  do
+    local function Tip(self)
+      TipAt(self)
+      GameTooltip:SetText(cfg.locked and "Position and size: locked" or "Position and size: unlocked")
+      GameTooltip:AddLine(cfg.locked and "Click to move or resize again." or "Click to lock them.", 0.7, 0.7, 0.7)
+      GameTooltip:Show()
+    end
+    W.btnLock, W.lockTex = IconButton("unlock.tga", 13, "Lock position and size", function(self)
+      ns.Set("locked", not cfg.locked)
+      ns.ApplyLock()
+      Tip(self)
+    end)
+    W.btnLock:SetPoint("RIGHT", before, "LEFT", -2, 0)
+    W.btnLock:HookScript("OnEnter", Tip)
+  end
+
+  -- the idle switch, just left of the lock: off means the Idle tab is ignored (and kept as it is)
+  do
+    local b = CreateFrame("Button", nil, head)
+    W.btnIdle = b
+    b:SetSize(26, 18)
+    b:SetPoint("RIGHT", W.btnLock, "LEFT", -2, 0)
+    local track = b:CreateTexture(nil, "ARTWORK")
+    track:SetTexture("Interface\\AddOns\\Blizzcord\\media\\pill.tga")
+    track:SetSize(22, 11)
+    track:SetPoint("CENTER")
+    local knob = b:CreateTexture(nil, "OVERLAY")
+    knob:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
+    knob:SetSize(8, 8)
+    W.idleTrack, W.idleKnob = track, knob
+    local function Tip(self)
+      TipAt(self)
+      GameTooltip:SetText(cfg.idleOn ~= false and "Idle: on" or "Idle: off")
+      if cfg.idleOn == false then
+        GameTooltip:AddLine("The Idle settings are ignored. Click to use them again.", 0.7, 0.7, 0.7, true)
+      elseif cfg.fade or cfg.idleCollapse or cfg.idleMinimize then
+        GameTooltip:AddLine("Click to stop the window going idle.", 0.7, 0.7, 0.7, true)
+      else
+        GameTooltip:AddLine("Nothing happens when idle yet: choose in Settings > Idle.", 0.7, 0.7, 0.7, true)
+      end
+      GameTooltip:Show()
+    end
+    b:SetScript("OnEnter", Tip)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self)
+      ns.Set("idleOn", cfg.idleOn == false)
+      if cfg.idleOn == false then ns.Wake() end     -- undo whatever idle had done
+      ns.PaintIdleSwitch()
+      Tip(self)
+    end)
+    function ns.PaintIdleSwitch()
+      local th, on = ns.Theme(), cfg.idleOn ~= false
+      track:SetVertexColor(H(on and th.accent or th.faint))
+      knob:SetVertexColor(H(on and th.onAccent or "FFFFFF"))
+      knob:ClearAllPoints()
+      knob:SetPoint("CENTER", track, on and "RIGHT" or "LEFT", on and -5.5 or 5.5, 0)
+    end
+    ns.PaintIdleSwitch()
+  end
 
   W.title = FS(head, 13, "text", "")
   W.title:SetPoint("LEFT", head, "LEFT", 10, 0)
   W.title:SetHeight(16)
   W.topic = FS(head, 11, "dim", "")
   W.topic:SetPoint("LEFT", W.title, "RIGHT", 8, 0)
-  W.topic:SetPoint("RIGHT", W.btnSettings, "LEFT", -6, 0)
+  W.topic:SetPoint("RIGHT", W.btnIdle, "LEFT", -6, 0)
   W.topic:SetHeight(14)
   W.topic:SetWordWrap(false)
 
@@ -3775,16 +4145,17 @@ function ns.BuildWindow()
   RegTex(inbg, "inbg")
   W.inbgFlat = inbg
   W.pill = Rounded(comp, "BACKGROUND", 2, "inbg")       -- the rounded input line
-  W.cardRail = Rounded(rail, "BACKGROUND", 3, "inbg", ROUND_PANEL)    -- the rounded look's panels
-  W.cardChat = Rounded(chrome, "BACKGROUND", 3, "inbg", ROUND_PANEL)
-  W.roundWin = Rounded(chrome, "BACKGROUND", 0, "win", ROUND_WIN)         -- the whole window, rounded
-  W.roundHead = Rounded(W.head, "BACKGROUND", 0, "head", ROUND_WIN, "top")
-  W.roundWashTop = Rounded(chrome, "BACKGROUND", 1, nil, ROUND_WIN, nil, "top")        -- the theme's fade, rounded
-  W.roundWashBottom = Rounded(chrome, "BACKGROUND", 1, nil, ROUND_WIN, nil, "bottom")
+  W.cardRail = Rounded(rail, "BACKGROUND", 3, "inbg", "panel")    -- the rounded look's panels
+  W.cardChat = Rounded(chrome, "BACKGROUND", 3, "inbg", "panel")
+  W.roundWin = Rounded(chrome, "BACKGROUND", 0, "win", "win")         -- the whole window, rounded
+  W.roundHead = Rounded(W.head, "BACKGROUND", 0, "head", "win", "top")
+  W.roundWashTop = Rounded(chrome, "BACKGROUND", 1, nil, "win", nil, "top")        -- the theme's fade, rounded
+  W.roundWashBottom = Rounded(chrome, "BACKGROUND", 1, nil, "win", nil, "bottom")
   ns.AddWashSets(W.roundWashTop, W.roundWashBottom)
   if ns.BuildEmotes then ns.BuildEmotes(comp) end
   W.placeholder = FS(comp, 12, "faint", "")
   W.placeholder:SetPoint("LEFT", 14, 0)
+  W.placeholder:SetWordWrap(false)
   W.placeholder:SetText("Click or press Enter to chat")
   local typeHere = CreateFrame("Button", nil, comp)
   W.typeHere = typeHere
@@ -3874,6 +4245,32 @@ function ns.BuildWindow()
   end)
   findTab:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+  -- settings ---------------------------------------------------------------
+  local gear = CreateFrame("Button", nil, chrome)
+  W.gearTab = gear
+  gear:SetSize(TAB_W, FIND_H)
+  local gbg = gear:CreateTexture(nil, "BACKGROUND")
+  gbg:SetAllPoints()
+  RegTex(gbg, "panel")
+  gear.flat = MakeBorder(gear)
+  gear.flat[#gear.flat + 1] = gbg
+  gear.shape = Soft(gear, "BACKGROUND", 0, 5)
+  W.gearTex = gear:CreateTexture(nil, "ARTWORK")
+  W.gearTex:SetSize(11, 11)
+  W.gearTex:SetPoint("CENTER")
+  W.gearTex:SetTexture("Interface\\AddOns\\Blizzcord\\media\\gear.tga")
+  gear:SetScript("OnClick", function() ns.ToggleSettings() end)
+  gear:SetScript("OnEnter", function(self)
+    TipAt(self)
+    GameTooltip:SetText("Settings")
+    GameTooltip:Show()
+  end)
+  gear:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- the settings are not a part of the window's frame: put them away with it
+  win:HookScript("OnHide", function(self)
+    if not self:IsShown() and ns.CloseSettings then ns.CloseSettings() end
+  end)
+
   -- resize grip ------------------------------------------------------------
   local grip = CreateFrame("Button", nil, chrome)
   W.grip = grip
@@ -3956,8 +4353,8 @@ function ns.BuildWindow()
   jump:SetFrameLevel(smf:GetFrameLevel() + 12)  -- above the reaction button (+10)
   jump:SetHeight(PILL_H)
   jump:SetPoint("BOTTOM", smf, "BOTTOM", 0, 4)
-  FrostMake(jump)                              -- a frosted pill in the accent colour
-  local jfs = FS(jump, 11, "onFrost", "")       -- readable on the frosted accent colour
+  FrostMake(jump)                              -- a frosted pill in the accent color
+  local jfs = FS(jump, 11, "onFrost", "")       -- readable on the frosted accent color
   jfs:SetPoint("LEFT", 11, 0)
   jfs:SetJustifyH("LEFT")
   jfs:SetText("Jump to present")
@@ -4056,6 +4453,7 @@ function ns.BuildWindow()
   W.railOpen = cfg.rail
   W.membersShown = cfg.members
   if ns.BuildTopDrawer then ns.BuildTopDrawer() end
+  if ns.BuildSecond then ns.BuildSecond() end
   ApplyColors()
   ApplyRail()
   W.drawerCur = W.membersShown and MEMBERS_W or 0
@@ -4065,7 +4463,8 @@ function ns.BuildWindow()
   LayoutSMF()
   ApplyFrost()
   W.placeholder:SetTextColor(H(ns.Theme().faint))
-  W.gearTex:SetVertexColor(H(ns.Theme().dim))
+  W.lockTex:SetVertexColor(H(ns.Theme().dim))
+  ns.PaintIdleSwitch()
   W.copyTex:SetVertexColor(H(ns.Theme().dim))
   if W.archTex then W.archTex:SetVertexColor(H(ns.Theme().dim)) end
   if cfg.minimized then ns.SetMinimized(true, false) end

@@ -79,6 +79,7 @@ local function Boot()
   if booted then return end
   booted = true
   ns.RefreshIdentity()
+  ns.Safe(ns.RefreshLooks)        -- the match and custom themes must exist before the window is colored
 
   local ok = ns.Safe(ns.BuildWindow)
   if not ok then
@@ -372,7 +373,7 @@ local HELP = {
   "/blizzcord theme dark|glass|midnight|ember|alliance|horde|fel|rose",
   "/blizzcord layout grouped|line",
   "/blizzcord toast <seconds>   (0 = stay until clicked)",
-  "/blizzcord settings   (or the gear in the title bar)   /blizzcord copy   /blizzcord archive   (Forever: older chat by day)",
+  "/blizzcord settings   (or the gear tab beside the window)   /blizzcord copy   /blizzcord archive   (Forever: older chat by day)",
   "/blizzcord search <words>   (saved history, or the magnifier tab beside the window)",
   "/blizzcord fade on|off   /blizzcord fadedelay <seconds>   /blizzcord idlealpha 0-100   /blizzcord idlecollapse on|off",
   "/blizzcord names   (shows how player names were read; include this when reporting a name problem)",
@@ -389,11 +390,17 @@ local function Slash(msg)
   cmd = (cmd or ""):lower()
   if cmd == "theme" then
     arg = arg:lower()
-    if ns.THEMES[arg] then
-      ns.Set("theme", arg)
+    local pick, names = ns.THEMES[arg] and arg, {}
+    for _, key in ipairs(ns.THEME_ORDER) do      -- by its name too: saved themes have no short key
+      local label = ns.THEMES[key].label:lower()
+      if label == arg then pick = key end
+      names[#names + 1] = key:find("^saved:") and label or key
+    end
+    if pick then
+      ns.Set("theme", pick)
       ns.ApplyTheme()
     else
-      ns.Print("themes: " .. table.concat(ns.THEME_ORDER, ", "))
+      ns.Print("themes: " .. table.concat(names, ", "))
     end
   elseif cmd == "layout" then
     arg = arg:lower()
@@ -541,6 +548,8 @@ local function Slash(msg)
     W.win:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", ns.DEFAULTS.x, ns.DEFAULTS.y)
     W.win:SetSize(ns.DEFAULTS.width, ns.DEFAULTS.height)
     ns.SetMinimized(W.minimized, false)        -- a minimized window stays minimized
+    ns.Set("secondBox", {})                    -- the second window goes back beside this one
+    if ns.SecondPlace then ns.SecondPlace() end
     ns.Print("window position and size reset.")
   elseif cmd == "debug" then
     local s = ns.stats

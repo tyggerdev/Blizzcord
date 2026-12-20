@@ -21,19 +21,7 @@ local function Build()
   f:SetScript("OnDragStop", f.StopMovingOrSizing)
   f:Hide()
 
-  local bg = f:CreateTexture(nil, "BACKGROUND")
-  bg:SetAllPoints()
-  ns.RegTex(bg, "solid")                         -- fully opaque, so nothing shows through
-  ns.AddWash(f, 1, 0.85)
-  for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
-                       { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-    local t = f:CreateTexture(nil, "BORDER")
-    t:SetPoint(e[1])
-    t:SetPoint(e[2])
-    if e[3] then t:SetHeight(1) else t:SetWidth(1) end
-    ns.RegTex(t, "border")
-  end
-
+  ns.RoundBox(f, "win", "solid", "border"):Wash(0.85)   -- fully opaque, so nothing shows through
   local title = ns.FS(f, 13, "text", "")
   title:SetPoint("TOPLEFT", 12, -9)
   C.title = title

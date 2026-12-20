@@ -34,7 +34,7 @@ local function Base(saved)
   return saved
 end
 
--- A chat's name and colour, whether or not it is open now.
+-- A chat's name and color, whether or not it is open now.
 local function Source(key)
   local _, label, color = ns.SourceInfo(key)
   local meta = Store().convs[key] or ns.Arch().convs[key]

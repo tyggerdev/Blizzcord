@@ -9,7 +9,7 @@
 --
 --
 -- Record line (tab separated, tabs/newlines in the text become spaces):
---   ts  kind(s|l)  flags(m|n)  class  author  link  colour  event  level  text
+--   ts  kind(s|l)  flags(m|n)  class  author  link  color  event  level  text
 --
 -- Storage: this session's lines sit one per entry in conv.log. At logout / reload
 -- they are joined, up to 200 to a string, into conv.blocks. The game reads the saved
@@ -53,7 +53,7 @@ local function Serialize(rec)
     type(rec.class) == "string" and rec.class or "",
     Clean(ns.StableText(rec.author)),
     (type(rec.link) == "string" and rec.link:find("^BNplayer")) and "" or Clean(rec.link),
-    speech and "" or ns.RGB2Hex(rec.r, rec.g, rec.b),     -- a message is drawn in its chat type's colour
+    speech and "" or ns.RGB2Hex(rec.r, rec.g, rec.b),     -- a message is drawn in its chat type's color
     -- a copy in a feed also records where it came from: "EVENT>conversation"
     (type(rec.etype) == "string" and rec.etype or "") .. (rec.from and (">" .. Clean(rec.from)) or ""),
     rec.level and tostring(rec.level) or "",
@@ -65,7 +65,7 @@ local function Deserialize(s)
   if type(s) ~= "string" then return nil end
   -- All ten fields in one match: no table and no throw-away pieces for the fields not kept
   -- (this runs for every saved line, for every conversation, at every login).
-  local f1, f2, flags, class, author, link, colour, event, level, text =
+  local f1, f2, flags, class, author, link, color, event, level, text =
     s:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
   if not text then return nil end
   -- Name codes saved by older versions belong to a past login and would now name someone else.
@@ -93,7 +93,7 @@ local function Deserialize(s)
       body = text, text = text,
     }
   end
-  local r, g, b = ns.Hex2RGB(colour ~= "" and colour or "ffffff")
+  local r, g, b = ns.Hex2RGB(color ~= "" and color or "ffffff")
   return {
     ts = ts, old = "saved", kind = "line", from = from, r = r, g = g, b = b,
     -- the flags and level are kept as well: an old save holds some messages as lines (see Resplit)

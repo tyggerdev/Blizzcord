@@ -1,9 +1,9 @@
 -- Blizzcord / Themes
 -- A theme is only a table of values.
--- Colours are hex "RRGGBB"; alpha-bearing colours are {r,g,b,a} in 0..1.
+-- Colors are hex "RRGGBB"; alpha-bearing colors are {r,g,b,a} in 0..1.
 -- hk / rk / ck scale the background alpha for header / rail / composer.
--- wash / wash2: deep colours that fade in from the top and the bottom of each window.
--- onFrost: the text colour on the frosted accent pills (the new-messages and jump buttons).
+-- wash / wash2: deep colors that fade in from the top and the bottom of each window.
+-- onFrost: the text color on the frosted accent pills (the new-messages and jump buttons).
 -- Corner radius from the prototype is not used yet (needs a bundled 9-slice).
 
 local _, ns = ...
