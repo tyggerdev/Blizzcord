@@ -20,7 +20,6 @@ local MAX_DAY = 4000                      -- lines drawn for one day
 local LIMIT = 300                         -- search results kept (the newest)
 local AROUND = 25                         -- lines either side of a search result
 local PER_FRAME = 10                      -- saved pieces searched per frame
-local HINT = "Search everything saved, or pick a day."
 
 local V = { only = {}, nOnly = 0, listOff = 0, cells = {}, rows = {}, lines = {} }
 

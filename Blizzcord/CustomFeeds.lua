@@ -2,7 +2,8 @@
 -- Feeds you name and fill yourself. One is a saved view over several chats: it holds no
 -- messages of its own, so making, renaming or deleting one never loses anything. It is
 -- listed like a conversation (key "f:<id>"), and opening it puts its chats on screen.
--- Whispers never go in one.
+-- Whispers and Battle.net messages can be shown in one too (a copy: they always keep their
+-- own chats as well).
 
 local _, ns = ...
 local cfg = ns.cfg
@@ -13,6 +14,7 @@ local COLOR = { 0.72, 0.78, 1 }
 -- What a feed can hold, besides your chat channels.
 ns.FEED_CHATS = { { "say", "Say" }, { "guild", "Guild" }, { "officer", "Officers" }, { "party", "Party" },
   { "raid", "Raid" }, { "instance", "Instance" } }
+ns.FEED_WHISPERS = { { "whispers", "Whispers & Battle.net messages" } }
 ns.FEED_READY = { { "loot", "Loot" }, { "system", "System" }, { "mentions", "Mentions" }, { "watch", "Watch" },
   { "boss", "Boss" }, { "quests", "Quests" }, { "rolls", "Loot rolls" }, { "auction", "Auction" } }
 
@@ -32,6 +34,15 @@ local function Def(key)
 end
 ns.CustomFeed = Def
 
+-- Does this feed show this chat? A whisper (or Battle.net message) counts when the feed
+-- has "whispers".
+local function Holds(def, key)
+  if def.keys[key] then return true end
+  if not def.keys.whispers then return false end
+  local c = ns.convs[key]
+  return key == "whisperx" or (c ~= nil and c.isWhisper == true)
+end
+
 local function ChannelName(key)
   local c = ns.convs[key]
   if c then return c.label end
@@ -45,6 +56,7 @@ function ns.FeedSummary(def)
   for _, p in ipairs(ns.FEED_CHATS) do
     if def.keys[p[1]] then names[#names + 1] = p[2] end
   end
+  if def.keys.whispers then names[#names + 1] = "Whispers" end
   for key in pairs(def.keys) do
     if key:find("^ch:") then channels[#channels + 1] = key end
   end
@@ -116,16 +128,15 @@ function ns.FillFeed()
   if not def then return false end
   local shown, changed = ns.W.selected, false
   for key in pairs(shown) do
-    if key ~= feed.key and not (def.keys[key] and ns.convs[key]) then
+    if key ~= feed.key and not (Holds(def, key) and ns.convs[key]) then
       shown[key] = nil
       changed = true
     end
   end
-  for key in pairs(def.keys) do
-    local c = ns.convs[key]
-    if c and not shown[key] then
+  for key, c in pairs(ns.convs) do
+    if key ~= feed.key and not shown[key] and Holds(def, key) then
       shown[key] = true
-      ns.MarkSeen(c)
+      if not c.isWhisper then ns.MarkSeen(c) end       -- a whisper stays unread until you answer or open it
       changed = true
     end
   end
@@ -136,7 +147,7 @@ end
 function ns.FeedTake(conv)
   local feed = ns.OpenFeed()
   local def = feed and Def(feed.key)
-  if not def or ns.W.selected[conv.key] or not def.keys[conv.key] then return false end
+  if not def or ns.W.selected[conv.key] or not Holds(def, conv.key) then return false end
   ns.W.selected[conv.key] = true
   return true
 end
@@ -150,7 +161,7 @@ end
 function ns.FeedFor(key)
   local best, at
   for _, def in ipairs(cfg.customFeeds) do
-    if Valid(def) and def.keys[key] then
+    if Valid(def) and Holds(def, key) then
       local feed = "f:" .. def.id
       if ns.convs[feed] and not cfg.hidden[feed] and (not best or (used[feed] or 0) > at) then
         best, at = ns.convs[feed], used[feed] or 0
@@ -162,7 +173,7 @@ end
 
 function ns.FeedHolds(feed, key)
   local def = feed and Def(feed.key)
-  return def ~= nil and def.keys[key] == true
+  return def ~= nil and Holds(def, key)
 end
 
 -- Bring a chat on screen: stay if it is there; else a feed that holds it (when asked for,
@@ -179,6 +190,8 @@ function ns.FollowSent(conv, rec)
   local target = (rec.etype == "YELL" and "YELL") or ns.TargetFor(conv)
   ns.lastSent = { key = conv.key, target = target }
   if ns.W.selected[conv.key] then return false end
+  -- the second window has it on screen: this one stays put, still aimed where you spoke
+  if ns.SecondShows and ns.SecondShows(conv) then return false end
   ns.SendForget()                  -- the view you are leaving goes back to where it usually sends
   if not ns.GoTo(conv.key, true) then return false end
   ns.SendRemember(target)          -- and the new one keeps aiming where you just spoke

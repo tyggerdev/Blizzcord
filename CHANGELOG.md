@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.1
+- New: a feed can include your whispers and Battle.net messages. In Settings > Feeds, edit a feed and switch on
+  "Whispers & Battle.net messages". They show in that feed as a copy and also stay in their own chats. The ones you
+  send show as "[to Name]". A whisper you haven't answered keeps glowing in its own chat until you reply or open it.
+- New: middle-click a whisper or group chat in the channel list to close it, like a tab (Settings > Chat, off by
+  default). It only listens while the mouse is over the list. A small x also shows when you hover a chat that can close.
+- Fixed: sending a message no longer jumps the main window to another view when the second window already shows
+  that chat.
+- Changed: removed a few bits of unused code.
+
 ## 1.7.0
 - New: your own feeds. Settings > Feeds > "New feed": name it and pick any mix of chats, channels and
   ready-made feeds (whispers stay in their own chats). Switch a feed off to tuck it away without deleting it.

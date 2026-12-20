@@ -525,8 +525,6 @@ function ns.LoadArchive()
   return nil, reason and tostring(reason) or "it is not installed"
 end
 
-function ns.ArchiveIsLoaded() return Store() ~= nil end
-
 -- Open (or close) the Archive window, loading the Archive addon first. Forever only for now.
 function ns.ToggleArchive()
   local store, why = ns.LoadArchive()

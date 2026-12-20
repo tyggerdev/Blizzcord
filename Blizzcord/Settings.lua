@@ -1020,6 +1020,13 @@ function PAGES.chat(p)
     function(v) ns.Set("reactions", v); ns.RenderAll() end,
     "Hover a message to react to it. Only people using Blizzcord see reactions, and nothing is posted in chat. Works in guild, group, whispers and custom channels, not in Say or the public channels.")
   y = y + 22
+  Toggle(p, y, "Middle-click closes a chat", function() return cfg.middleClose end,
+    function(v)
+      ns.Set("middleClose", v and true or false)
+      ns.ApplyMiddleClose()
+    end,
+    "Click a whisper or group chat in the channel list with the middle mouse button to close it, like a tab. It only listens while the mouse is over the list, so your key bindings work as usual everywhere else. Closing never deletes saved chat. A small x also shows on those rows when you hover them, whether this is on or not.")
+  y = y + 22
   Toggle(p, y, "Show emotes as emoticons", function() return cfg.facePics ~= false end,
     function(v) ns.Set("facePics", v and true or false); ns.RenderAll() end,
     "Typed emoticons like :) and <3 appear as little pictures in chat. What is sent is still the text, so people without Blizzcord see it as usual.")
@@ -1672,12 +1679,15 @@ local function PaintEditor()
     if choice.key:find("^ch:") then channels[#channels + 1] = { choice.key, choice.label } end
   end
 
+  -- (no head: carries on under the one above, a little closer)
   local function section(head, list, cols)
-    head:ClearAllPoints()
-    head:SetPoint("TOPLEFT", 12, -y)
-    head:SetShown(#list > 0)
+    if head then
+      head:ClearAllPoints()
+      head:SetPoint("TOPLEFT", 12, -y)
+      head:SetShown(#list > 0)
+    end
     if #list == 0 then return end
-    y = y + 15
+    y = y + (head and 15 or -4)
     local width = (INNER_W - CHIP_GAP * (cols - 1)) / cols
     for i, part in ipairs(list) do
       used = used + 1
@@ -1713,13 +1723,14 @@ local function PaintEditor()
   end
 
   section(ed.heads[1], ns.FEED_CHATS, 3)
+  section(nil, ns.FEED_WHISPERS, 1)
   section(ed.heads[2], channels, #channels > 10 and 3 or 2)
   section(ed.heads[3], ns.FEED_READY, 3)
   for i = used + 1, #ed.chips do ed.chips[i]:Hide() end
 
   ed.note:ClearAllPoints()
   ed.note:SetPoint("TOPLEFT", 12, -y)
-  ed.note:SetText(S.warn or "Whispers always stay in their own chats.")
+  ed.note:SetText(S.warn or "Whispers always stay in their own chats too.")
   ed.note:SetTextColor(H(S.warn and th.red or th.faint))
   y = y + 18
   ed.save:ClearAllPoints()

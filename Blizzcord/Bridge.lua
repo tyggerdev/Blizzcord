@@ -154,7 +154,6 @@ local function IsQuestNotice(msg)
     "ERR_QUEST_ADD_FOUND_SUB_S", "ERR_QUEST_ADD_PLAYER_KILL_SUB_S" })
   return Matches(questPatterns, msg)
 end
-ns.IsQuestNotice = IsQuestNotice
 
 local function IsAuctionNotice(msg)
   auctionPatterns = auctionPatterns or Patterns({
@@ -744,7 +743,6 @@ end
 -- a chat GUID when that player is nearby. Shown as "(60)" only when known.
 -- ---------------------------------------------------------------------------
 local levelByName = {}
-ns.levelByName = levelByName
 
 function ns.NoteLevel(name, level)
   if type(name) ~= "string" or issecret(name) or name == "" then return end

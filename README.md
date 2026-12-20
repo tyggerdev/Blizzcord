@@ -93,7 +93,8 @@ captures from the game, so fonts and spacing can differ slightly.*
   warnings, with quiet options for combat and instances. Alerts held back while you were busy are shown
   afterwards if you did not see the messages. Put the pop-ups wherever you like.
 - **Your own feeds:** name them and pick any mix of chats, channels and ready-made feeds, then switch between
-  them like channels. You can type while reading one: the input line says where the message goes, and if the
+  them like channels. Whispers and Battle.net messages can go in a feed too, and still keep their own chats.
+  You can type while reading one: the input line says where the message goes, and if the
   view doesn't show that chat, Blizzcord jumps to one that does.
 - **Ready-made feeds:** Loot & rewards, System, Mentions, Watch (your alert words, from public chat), Boss &
   warnings, Quests, Loot rolls and Auction house. Show the ones you want, and choose where NPC chatter, XP,
@@ -103,7 +104,8 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Right-click a name** in the drawer or on a whisper conversation to invite to your group or guild, add
   as a friend, ignore, look them up or copy the name. Right-clicking a name in the messages opens the
   game's own menu, with **Invite to guild** added. Right-click a channel to mute it, or party and raid
-  chat to close them.
+  chat to close them. Hover a whisper or group chat to get an x, or turn on middle-click close in
+  Settings > Chat.
 - **Activity panel** (optional): switch it on in the Window settings, pick what it shows (loot, system,
   whispers, guild, quests, any channel), and roll it out above or below the window (automatic by
   default) to watch those beside your chat. It stays open when the window is minimized, and what you see

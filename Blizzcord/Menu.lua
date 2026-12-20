@@ -178,8 +178,6 @@ function ns.NameActions(person)
   return list
 end
 
-ns.MENU_DIVIDER = DIVIDER
-
 -- Open our menu. False when there is nothing to show or the game has no menu system.
 function ns.OpenNameMenu(owner, person)
   local api = _G.MenuUtil

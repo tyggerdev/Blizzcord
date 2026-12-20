@@ -1045,6 +1045,8 @@ local function RenderRec(rec, prev)
   elseif W.merged then
     local c = ns.convs[rec.convKey]
     if c then tag, label, color = c.tag, c.label, c.color end
+    -- your own side of a whisper says who it went to
+    if c and c.isWhisper and rec.mine then tag = "to " .. c.label end
   end
   if tag then
     local chex = ns.RGB2Hex(color[1], color[2], color[3])
@@ -1442,8 +1444,22 @@ local function GetRow(i)
   row.presence:SetSize(8, 8)
   row.presence:Hide()
   row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  -- a small x on the right while the mouse is over a chat that can close
+  row.x = MiniButton(row, "x", 16, 16, function(self)
+    local r = self:GetParent()
+    if r.conv then ns.CloseConv(r.conv.key) end
+  end, "Close chat")
+  row.x:SetPoint("RIGHT", -3, 0)
+  row.x:SetFrameLevel(row:GetFrameLevel() + 3)
+  row.x:Hide()
+  row.x:HookScript("OnLeave", function(self) ns.RowCloseButton(self:GetParent()) end)
   row:SetScript("OnClick", function(self, button)
     if not self.conv then return end
+    if button == "MiddleButton" then
+      -- only registered while the setting is on, and only over this list
+      if cfg.middleClose and ns.CanClose(self.conv.key) then ns.CloseConv(self.conv.key) end
+      return
+    end
     if button == "RightButton" then
       local c = self.conv
       if c.custom then return ns.EditFeed(ns.CustomFeed(c.key).id) end
@@ -1462,6 +1478,7 @@ local function GetRow(i)
   end)
   row:SetScript("OnEnter", function(self)
     if not self.conv then return end
+    ns.RowCloseButton(self)
     if not self.bg:IsShown() then
       self.bg:SetColorTexture(unpack(ns.Theme().hover))
       self.bg:Show()
@@ -1484,13 +1501,46 @@ local function GetRow(i)
   end)
   row:SetScript("OnLeave", function(self)
     GameTooltip:Hide()
+    ns.RowCloseButton(self)
     if self.hovered then
       self.hovered = nil
       if self.conv and not ns.Picked(self.conv.key) then self.bg:Hide() end
     end
   end)
   W.rows[i] = row
+  ns.ApplyMiddleClose()
   return row
+end
+
+-- Middle-click closes a chat in the list, only while the setting is on. The row only listens
+-- for the middle button then, and only over the list itself, so a keybind on it is untouched
+-- anywhere else.
+function ns.ApplyMiddleClose()
+  for _, row in pairs(W.rows) do
+    if cfg.middleClose then
+      row:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+    else
+      row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    end
+  end
+end
+
+-- The x on a row: shown while the mouse is over a chat that can close (the wide list only).
+-- Its count badge steps aside while it is there.
+function ns.RowCloseButton(row)
+  local x = row.x
+  if not x then return end
+  local on = W.railWide and row.conv ~= nil and ns.CanClose(row.conv.key)
+    and (row:IsMouseOver() or x:IsMouseOver()) and true or false
+  if on == (x:IsShown() and true or false) then return end
+  if on then
+    x:Show()
+    row.badge:Hide()
+    row.badgeBg:Hide()
+  else
+    x:Hide()
+    ns.MarkRailDirty()                -- repaint: the badge comes back
+  end
 end
 
 -- A category heading: click it to fold its channels away or bring them back.
@@ -1720,6 +1770,16 @@ local function FillRow(row, conv)
     end
     row.presence:Show()
   end
+
+  -- the x stays only while the mouse is still over this row and it holds a chat that can close
+  if row.x and row.x:IsShown() then
+    if W.railWide and ns.CanClose(conv.key) and (row:IsMouseOver() or row.x:IsMouseOver()) then
+      row.badge:Hide()
+      row.badgeBg:Hide()
+    else
+      row.x:Hide()
+    end
+  end
 end
 
 local function Position(c)
@@ -1898,7 +1958,6 @@ function ns.RefreshRail()
       end
     end
   end
-  W.railItems = #items
   FitRail(listed)
   local avail = (W.win:GetHeight() or 200) - HEAD_H - 4     -- the input line sits under the chat, not the list
   W.railOffset = max(0, min(W.railOffset, max(0, #items - 1)))
@@ -2330,7 +2389,6 @@ local function PlaceComp()
   end
   comp:SetHeight(COMP_H)
 end
-ns.PlaceComp = PlaceComp
 
 -- Draw the window at height h, part way between the two sizes.
 local function SlideTo(h)
@@ -2538,9 +2596,11 @@ function ns.RestoreSelection(final, interim)
   if #keys < #sel.keys and not final and not interim then return false end
   local complete = #keys == #sel.keys or final
   wipe(W.selected)
+  local feedView = ns.convs[sel.active] and ns.convs[sel.active].custom
   for _, k in ipairs(keys) do
     W.selected[k] = true
-    ns.MarkSeen(ns.convs[k])
+    -- a whisper that rides along in a feed stays unread until you answer or open it
+    if not (feedView and ns.convs[k].isWhisper) then ns.MarkSeen(ns.convs[k]) end
   end
   W.newMark = nil
   W.active = ns.convs[sel.active] and sel.active or keys[1]
@@ -2854,6 +2914,10 @@ ns.OnRecord = function(conv, rec)
   end
   local active = W.selected[conv.key] and true or false
   local isWhisper = conv.key:find("^w:") ~= nil or conv.key == "whisperx"
+  -- a whisper on screen only because the open feed holds it: it still counts as unread until
+  -- you answer it or open it
+  local viaFeed = active and isWhisper and ns.OpenFeed() ~= nil
+  if viaFeed and rec.mine and not rec.old then ns.MarkSeen(conv) end
   -- Hidden from the list: nothing is counted or announced, unless one of your feeds holds
   -- it. Then it counts there.
   local count = conv
@@ -2884,7 +2948,8 @@ ns.OnRecord = function(conv, rec)
         ns.RenderAppend(rec)
       end
     end
-  elseif not rec.old and not inDrawer and not seen then
+  end
+  if (viaFeed and not rec.mine or not active) and not rec.old and not inDrawer and not seen then
     if not rec.mine then count.since = count.since or rec end
     local forMe = (rec.mention and (not rec.from or conv.key == "mentions")) or (isWhisper and not rec.mine)
     -- muted: only your name, in a channel, still counts
@@ -4035,7 +4100,7 @@ function ns.BuildWindow()
     local knob = b:CreateTexture(nil, "OVERLAY")
     knob:SetTexture("Interface\\AddOns\\Blizzcord\\media\\dot.tga")
     knob:SetSize(8, 8)
-    W.idleTrack, W.idleKnob = track, knob
+    W.idleTrack = track
     local function Tip(self)
       TipAt(self)
       GameTooltip:SetText(cfg.idleOn ~= false and "Idle: on" or "Idle: off")
