@@ -2,7 +2,7 @@
 -- Two themes that are not fixed tables:
 --   "Match EllesmereUI"  its accent and chat colors, asked of the installed addon while the
 --                        game runs (none of its values or files are kept here)
---   "Custom"             built from eight colors in the box opened from Settings > Look
+--   "Custom"             built from nine colors in the box opened from Settings > Look
 -- and any number of those saved under a name of your own.
 -- Also here, for sharing the color picker: a color of its own for any one chat.
 
@@ -17,7 +17,8 @@ local SUITE_KEY, CUSTOM_KEY, SAVED = "eui", "custom", "saved:"
 -- be left unset, which leaves the game's own color.
 local PARTS = {
   { "bg", "Background" }, { "bar", "Title bar and activity panel" }, { "accent", "Accent" },
-  { "text", "Text" }, { "guild", "Guild text", optional = true }, { "border", "Border" },
+  { "text", "Text" }, { "guild", "Guild text", optional = true }, { "mine", "Your messages", optional = true },
+  { "border", "Border" },
   { "glow1", "Top glow" }, { "glow2", "Bottom glow" },
 }
 
@@ -31,8 +32,13 @@ local function GameGuild()                   -- the game's guild chat color
 end
 
 -- the color a part shows as
+local function GameMine()                    -- your own messages: the game's whisper pink
+  local info = _G.ChatTypeInfo and _G.ChatTypeInfo.WHISPER
+  return info and info.r and ns.RGB2Hex(info.r, info.g, info.b) or "FF80FF"
+end
+
 local function Part(s, key)
-  return s[key] or (key == "guild" and GameGuild()) or nil
+  return s[key] or (key == "guild" and GameGuild()) or (key == "mine" and GameMine()) or nil
 end
 
 -- ---------------------------------------------------------------------------
@@ -79,6 +85,7 @@ local function Make(label, s)
     inbg = dark and { 0, 0, 0, 0.35 } or { 1, 1, 1, 0.45 },
     text = s.text, dim = Mix(s.text, s.bg, 0.38), faint = Mix(s.text, s.bg, 0.6),
     guild = s.guild,                         -- nil: the game's guild chat color
+    mine = s.mine,                           -- nil: your messages stay whisper pink
     corners = s.corners,                     -- nil: the built in rounding
     gold = "FFD100", red = "E5484D",
   }
@@ -96,6 +103,7 @@ local function FromTheme(key)
     accent = th.accent,
     text = th.text,
     guild = th.guild,
+    mine = th.mine,
     border = Mix(th.win, ns.RGB2Hex(er, eg, eb), ea),
     glow1 = th.wash,
     glow2 = th.wash2,
@@ -546,7 +554,7 @@ local function Build()
 
   box.swatches = {}
   for i, part in ipairs(PARTS) do
-    local key, y = part[1], 70 + (i - 1) * 25
+    local key, y = part[1], 70 + (i - 1) * 22
     local name = FS(box, 12, "text", "")
     name:SetPoint("TOPLEFT", 12, -(y + 3))
     name:SetText(part[2])
@@ -569,24 +577,24 @@ local function Build()
       local r, g, bl = H(v)
       b.fill:SetColor(r, g, bl, 1)
       if box.picking == key then b.ring:SetColor(1, 1, 1, 0.9) else b.ring:SetColor(0.5, 0.5, 0.5, 0.6) end
-      code:SetText(cfg.custom[key] and ("#" .. v:upper()) or "Game's")
+      code:SetText(cfg.custom[key] and ("#" .. v:upper()) or (key == "mine" and "Pink" or "Game's"))
     end)
   end
 
-  box.opacity = kit.Slider(box, 270, "Opacity", 0, 100, 5,
+  box.opacity = kit.Slider(box, 272, "Opacity", 0, 100, 5,
     function() return floor(ns.BgAlpha() * 100 + 0.5) end,
     function(v)
       ns.Set("bgAlpha", -1)
       SetPart("alpha", v / 100)
     end,
     function(v) return floor(v + 0.5) .. "%" end)
-  box.corners = kit.Slider(box, 306, "Rounded corners", 0, 32, 1,
+  box.corners = kit.Slider(box, 308, "Rounded corners", 0, 32, 1,
     function() return cfg.custom.corners or 12 end,
     function(v) SetPart("corners", floor(v + 0.5)) end,
     function(v) v = floor(v + 0.5); return v == 0 and "square" or v == 12 and "standard" or tostring(v) end)
 
   local hint = FS(box, 10, "faint", "")
-  hint:SetPoint("TOPLEFT", 12, -343)
+  hint:SetPoint("TOPLEFT", 12, -345)
   hint:SetWidth(kit.W - 24)
   box.hint = hint
   OnRefresh(function()
@@ -602,6 +610,8 @@ local function Build()
       text = "Careful: that text color is hard to read on this background."
     elseif s.guild and Contrast(s.guild, s.bg) < 3 then
       text = "Careful: that guild text color is hard to read on this background."
+    elseif s.mine and Contrast(s.mine, s.bg) < 3 then
+      text = "Careful: that color for your messages is hard to read on this background."
     end
     hint:SetText(text)
   end)
@@ -610,7 +620,7 @@ local function Build()
   local input = CreateFrame("EditBox", nil, box)
   box.name = input
   input:SetSize(kit.W - 90, 22)
-  input:SetPoint("TOPLEFT", 12, -372)
+  input:SetPoint("TOPLEFT", 12, -374)
   input:SetAutoFocus(false)
   input:SetMaxLetters(20)
   input:SetFontObject(ChatFontNormal)
@@ -643,9 +653,9 @@ local function Build()
     input:SetWidth(kit.W - 24 - 66 - (saved and 66 or 0))
     input.bg.place()
     box.save:ClearAllPoints()
-    box.save:SetPoint("TOPRIGHT", saved and -78 or -12, -372)
+    box.save:SetPoint("TOPRIGHT", saved and -78 or -12, -374)
     box.delete:ClearAllPoints()
-    box.delete:SetPoint("TOPRIGHT", -12, -372)
+    box.delete:SetPoint("TOPRIGHT", -12, -374)
     box.delete:SetShown(saved)
     box.save.fs:SetText(saved and "Update" or "Save")
     box.delete.fs:SetText(sure and "Sure?" or "Delete")

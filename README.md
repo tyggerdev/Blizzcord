@@ -78,7 +78,7 @@ captures from the game, so fonts and spacing can differ slightly.*
 - **Ten themes** (Dark, Glass, Silver, Gold, Midnight, Ember, Alliance, Horde, Fel, Rose), each fading its own
   colors through the window background, with a preview when you point at one. A **Match EllesmereUI** theme is
   listed when EllesmereUI is installed.
-- **Your own theme:** pick the background, title bar, accent, text, guild text, border and glow colors, the
+- **Your own theme:** pick the background, title bar, accent, text, guild text, your own messages, border and glow colors, the
   opacity and how rounded the corners are. Save as many as you like. Any single chat can also have a color of
   its own.
 - **Your window:** font and text size, background opacity, window scale, a lock icon in the title bar, and a

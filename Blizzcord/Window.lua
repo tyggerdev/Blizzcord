@@ -977,6 +977,7 @@ local function MessageColor(rec, th)
     return GUILD_GREEN[1], GUILD_GREEN[2], GUILD_GREEN[3]
   end
   if SENT[rec.etype] or (rec.kind == "speech" and rec.mine) then
+    if th.mine then return H(th.mine) end         -- a custom theme's own
     local info = _G.ChatTypeInfo and _G.ChatTypeInfo.WHISPER
     if info then return info.r, info.g, info.b end
     return 1, 0.5, 1
@@ -3195,10 +3196,12 @@ end
 -- A waiting one (the IM chat style) is kept above the window, so clicking it is handled
 -- by the game itself: the game drops it behind us each time you finish typing.
 local function InputState()
-  local typing, waiting = false, false
+  local typing, waiting, hasText = false, false, false
   for i = 1, WindowCount() do
     local eb = _G["ChatFrame" .. i .. "EditBox"]
     if eb and eb:IsShown() then
+      local text = eb:GetText()
+      if issecret(text) or (type(text) == "string" and text ~= "") then hasText = true end
       if eb:HasFocus() then
         typing = true
       else
@@ -3207,7 +3210,7 @@ local function InputState()
       end
     end
   end
-  return typing, waiting
+  return typing, waiting, hasText
 end
 
 local function SetEditBoxAlpha(a)
@@ -3755,9 +3758,10 @@ local function Tick(self, dt)
     end
     W.newBtn:SetShown(above)
   end
-  local typing, waiting = InputState()
+  local typing, waiting, hasText = InputState()
   W.typeHere:SetShown(not typing and not waiting and not W.idle)
-  W.placeholder:SetShown(not typing and not W.idle)
+  -- text left in the line (not in focus) is all that shows there
+  W.placeholder:SetShown(not typing and not hasText and not W.idle)
 
   if W.slow >= 1 then
     W.slow = 0

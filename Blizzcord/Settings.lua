@@ -834,7 +834,7 @@ local function NewPreview(parent)
     Write("line3", th.text, Who("ROGUE", "8:05", "Vexa"))
     Write("line4", th.text, "   |cff" .. th.gold .. "Aria|r, you coming?")
     Write("line5", th.text, Who("DRUID", "8:06", "Aria"))
-    Write("line6", whisper, "   wouldn't miss it")
+    Write("line6", th.mine or whisper, "   wouldn't miss it")
     Write("jumpText", th.onAccent, "Jump to present")
     Write("placeholder", th.faint, "Press Enter to chat")
     self.key = key
@@ -1026,6 +1026,10 @@ function PAGES.chat(p)
       ns.ApplyMiddleClose()
     end,
     "Click a whisper or group chat in the channel list with the middle mouse button to close it, like a tab. It only listens while the mouse is over the list, so your key bindings work as usual everywhere else. Closing never deletes saved chat. A small x also shows on those rows when you hover them, whether this is on or not.")
+  y = y + 22
+  Toggle(p, y, "Show a typing cursor", function() return cfg.ownCaret ~= false end,
+    function(v) ns.Set("ownCaret", v and true or false) end,
+    "Draws a blinking bar in the input line where the text cursor is, so you can see where to fix a word. Turn it off if you see two cursors.")
   y = y + 22
   Toggle(p, y, "Show emotes as emoticons", function() return cfg.facePics ~= false end,
     function(v) ns.Set("facePics", v and true or false); ns.RenderAll() end,

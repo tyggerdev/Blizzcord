@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.2
+- New: pick a color for your own messages. In the custom theme builder (Settings > Look) there is a new "Your messages"
+  color. Left alone, your messages stay pink.
+- Fixed: the typing cursor in the input line disappeared once you started typing. Blizzcord now draws its own
+  blinking cursor, which follows clicks and arrow keys, including on wrapped lines. If you ever see two cursors,
+  turn off "Show a typing cursor" in Settings > Chat.
+- Fixed: text left in the input line, after you click away, no longer has the "click or press Enter to chat"
+  hint drawn over it.
+
 ## 1.7.1
 - New: a feed can include your whispers and Battle.net messages. In Settings > Feeds, edit a feed and switch on
   "Whispers & Battle.net messages". They show in that feed as a copy and also stay in their own chats. The ones you
