@@ -101,11 +101,16 @@ captures from the game, so fonts and spacing can differ slightly.*
   achievements, notices and addon messages go, or hide them.- **Up / Down** in the input line bring back your messages (with their channel) and `/` commands.
   Protected commands such as `/cast` and `/target` can only be recalled with the game's own **Alt+Up**.
 - **Copy chat** to the clipboard, and a members / recent speakers drawer: click a name to whisper them.
+- **Chat menu:** the speech bubble in the title bar holds the slash commands, emotes, voice emotes and languages.
+- **Smooth chat:** new messages glide into place. Set the speed, or switch it off, in Settings > Chat.
+- **Developer window** (wrench button in the settings) for advanced and experimental options: input line on top,
+  reverse chat flow (new messages at the top), show the game's chat (the only way to see the combat log),
+  middle-click close, the typing cursor and sample chat.
 - **Right-click a name** in the drawer or on a whisper conversation to invite to your group or guild, add
   as a friend, ignore, look them up or copy the name. Right-clicking a name in the messages opens the
   game's own menu, with **Invite to guild** added. Right-click a channel to mute it, or party and raid
-  chat to close them. Hover a whisper or group chat to get an x, or turn on middle-click close in
-  Settings > Chat.
+  chat to close them. Hover a whisper, party, raid or instance chat to get an x, or turn
+  on middle-click close in the Developer window.
 - **Activity panel** (optional): switch it on in the Window settings, pick what it shows (loot, system,
   whispers, guild, quests, any channel), and roll it out above or below the window (automatic by
   default) to watch those beside your chat. It stays open when the window is minimized, and what you see

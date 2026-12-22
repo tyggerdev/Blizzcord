@@ -307,9 +307,15 @@ function TESTS.raid(me)
     fakeID = fakeID + 1
     ns.Ingest(text, 0, 0.67, 0.33, nil, "CHAT_MSG_LOOT", { text, "", "", "", "", "", 0, 0, "", 0, fakeID, nil }, false)
   end
-  Loot(format(_G.LOOT_ROLL_NEED or "%s has selected Need for: %s", "Vexa", ITEM))
-  Loot(format(_G.LOOT_ROLL_ROLLED_NEED or "Need Roll - %d for %s by %s", 87, ITEM, "Vexa"))
-  Loot(format(_G.LOOT_ROLL_WON or "%s won: %s", "Vexa", ITEM))
+  -- some clients' roll wording has one more blank than the plain one (a roll's number, first)
+  local function Fill(fmt, plain, ...)
+    local ok, text = pcall(format, fmt or plain, ...)
+    if not ok then ok, text = pcall(format, fmt, 1, ...) end
+    return ok and text or format(plain, ...)
+  end
+  Loot(Fill(_G.LOOT_ROLL_NEED, "%s has selected Need for: %s", "Vexa", ITEM))
+  Loot(Fill(_G.LOOT_ROLL_ROLLED_NEED, "Need Roll - %d for %s by %s", 87, ITEM, "Vexa"))
+  Loot(Fill(_G.LOOT_ROLL_WON, "%s won: %s", "Vexa", ITEM))
 end
 
 local TEST_ORDER = { "channels", "whisper", "party", "raid" }
@@ -510,6 +516,16 @@ local function Slash(msg)
       ns.Print(format("%d older lines were moved to the Archive (open it with /blizzcord archive); the last day and a few lines of each chat stay here.", moved))
     end
     ns.Print("The game writes it to WTF\\...\\SavedVariables\\Blizzcord.lua on logout or /reload.")
+  elseif cmd == "flow" then
+    -- what the game says about the message frame's insert mode (for "Reverse chat flow")
+    local smf = ns.W and ns.W.smf
+    if not (smf and smf.SetInsertMode) then
+      ns.Print("flow: this game's message frame has no insert mode, so chat cannot come in at the top.")
+    else
+      local got = smf.GetInsertMode and smf:GetInsertMode()
+      ns.Print("flow: the setting is " .. (cfg.flowDown and "top" or "bottom") .. ", the frame says "
+        .. tostring(got) .. ", last accepted: " .. tostring(ns.flowUsed or "(nothing yet)"))
+    end
   elseif cmd == "memory" or cmd == "mem" then
     -- What the game reports for this addon: now, and after a full clean-up (what is really
     -- kept). The clean-up can make the game stutter for a moment, so this is only on request.

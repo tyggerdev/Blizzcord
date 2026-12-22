@@ -899,12 +899,13 @@ local function PlaceLook()
   local rw, lk = W.railW or 0, W.look
   local minimized = W.minimized and not W.slide
   local joined = round and ns.TopDrawerJoined and ns.TopDrawerJoined() or false
+  local up = cfg.inputTop and true or false                      -- input line on top, title bar below
   if lk and lk.round == round and lk.joined == joined and lk.pill == pill and lk.cw == cw and lk.ch == ch and lk.pw == pw
-      and lk.rw == rw and lk.ph == COMP_H and lk.min == minimized then
+      and lk.rw == rw and lk.ph == COMP_H and lk.min == minimized and lk.up == up then
     return
   end
   W.look = { round = round, pill = pill, cw = cw, ch = ch, pw = pw, rw = rw, ph = COMP_H, min = minimized,
-    joined = joined }
+    joined = joined, up = up }
   if W.grip then
     local inside = ROUND.radius and max(0, ns.CornerRadius() * 0.3 - 2) or 0
     W.grip:ClearAllPoints()
@@ -915,7 +916,7 @@ local function PlaceLook()
     rt:SetShown(not minimized)
     rt:ClearAllPoints()
     -- on the line between the list and the chat, halfway down the list
-    rt:SetPoint("CENTER", chrome, "TOPLEFT", rw + (round and 1 or 0), -(HEAD_H + (ch - HEAD_H) / 2))
+    rt:SetPoint("CENTER", chrome, "TOPLEFT", rw + (round and 1 or 0), -((up and 0 or HEAD_H) + (ch - HEAD_H) / 2))
     rt.shapeKey = nil
     ShapeTab(rt, "all")
   end
@@ -923,7 +924,7 @@ local function PlaceLook()
     -- the activity panel carries on from one edge: square there, so the two read as one
     local keep = joined == "UP" and "bottom" or joined == "DOWN" and "top" or nil
     PlaceRounded(W.roundWin, chrome, 0, 0, cw, ch, keep)
-    PlaceRounded(W.roundHead, W.head, 0, 0, cw, HEAD_H, nil, joined == "UP")
+    PlaceRounded(W.roundHead, W.head, 0, 0, cw, HEAD_H, up and "bottom" or "top", joined == (up and "DOWN" or "UP"))
     PlaceRounded(W.roundWashTop, chrome, 0, 0, cw, ch, keep)
     PlaceRounded(W.roundWashBottom, chrome, 0, 0, cw, ch, keep)
   else
@@ -935,7 +936,7 @@ local function PlaceLook()
   if (W.compExtra or 0) > 0 then ns.Safe(ns.GrowComposer, W.compEB) end   -- the line's width changed: wrap again
   if round and not minimized and ch - HEAD_H - COMP_H > 30 then
     PlaceRounded(W.cardRail, W.rail, 4, 3, rw - 6, ch - HEAD_H - 8)
-    PlaceRounded(W.cardChat, chrome, rw + 4, HEAD_H + 3, cw - rw - 8, ch - HEAD_H - COMP_H - 5)
+    PlaceRounded(W.cardChat, chrome, rw + 4, (up and COMP_H or HEAD_H) + 3, cw - rw - 8, ch - HEAD_H - COMP_H - 5)
   else
     HideRounded(W.cardRail)
     HideRounded(W.cardChat)
@@ -1067,26 +1068,40 @@ local function RenderRec(rec, prev)
       edge = Strip(cfg.fontSize, 2, rec.mention and th.gold or ns.ClassHex(rec.class) or th.dim) .. " "
       bar = ""
     end
+    -- The lines of one message, top to bottom as they read. Where new chat comes in at the
+    -- top the game stacks each line above the one before it, so they are added last first.
+    local steps = {}
     if cfg.layout == "line" then
       -- same order as the grouped header: [channel] icon time (level) First Last: text
       local line = format("%s%s%s%s: %s", edge, bar, srcShort, HeaderString(rec, th, true), body)
-      smf:AddMessage(line, tr, tg, tb)
-      TagLine(rec)
-      if sep == "name" and starts then TagRule(AfterText(line)) end
+      steps[#steps + 1] = function()
+        smf:AddMessage(line, tr, tg, tb)
+        TagLine(rec)
+        if sep == "name" and starts then TagRule(AfterText(line)) end
+      end
     else
       if starts then
         -- one channel: icon time (level) First Last.
         -- several: the channel on its own line, then icon time (level) First Last
         local first, second = edge .. HeaderString(rec, th), nil
         if srcLabel ~= "" then first, second = edge .. srcLabel, first end
-        smf:AddMessage(first, tr, tg, tb)
-        if sep == "name" then TagRule(AfterText(first)) end
-        if second then smf:AddMessage(second, tr, tg, tb) end
+        steps[#steps + 1] = function()
+          smf:AddMessage(first, tr, tg, tb)
+          if sep == "name" then TagRule(AfterText(first)) end
+        end
+        if second then steps[#steps + 1] = function() smf:AddMessage(second, tr, tg, tb) end end
       end
-      smf:AddMessage(edge .. INDENT .. bar .. body, tr, tg, tb)
-      TagLine(rec)
+      steps[#steps + 1] = function()
+        smf:AddMessage(edge .. INDENT .. bar .. body, tr, tg, tb)
+        TagLine(rec)
+      end
     end
-    ReactionLine(rec, th, edge)
+    steps[#steps + 1] = function() ReactionLine(rec, th, edge) end
+    if cfg.flowDown then
+      for i = #steps, 1, -1 do steps[i]() end
+    else
+      for i = 1, #steps do steps[i]() end
+    end
   else
     smf:AddMessage(format("|cff%s%s|r %s%s", th.faint, TimeStr(rec.ts), srcShort, rec.text),
       wr or rec.r, wg or rec.g, wb or rec.b)
@@ -2050,10 +2065,18 @@ function LayoutSMF()
   local side, top = 8, 4
   if cfg.shape == "round" then side, top = 14, 10 end        -- room inside the rounded panel
 
-  smf:ClearAllPoints()
-  smf:SetPoint("TOPLEFT", win, "TOPLEFT", W.railW + side, -(HEAD_H + top))
-  smf:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -side, COMP_H + top)
+  -- the title bar and the input line trade places when the input line is on top
+  local above, below = HEAD_H, COMP_H
+  if cfg.inputTop then above, below = COMP_H, HEAD_H end
+  local box = W.chatBox
+  box:ClearAllPoints()
+  box:SetPoint("TOPLEFT", win, "TOPLEFT", W.railW + side, -(above + top))
+  box:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -side, below + top)
 end
+
+-- How far down from the window's top the chat area starts (what the title bar, or with the
+-- input line on top that, takes), for things that hang off the window's side.
+function ns.TopBar() return cfg.inputTop and COMP_H or HEAD_H end
 
 local function CursorX()
   local x = GetCursorPosition()
@@ -2133,9 +2156,10 @@ local function PlaceDrawer()
 
   local x = out and cur or -cur
   findTab:ClearAllPoints()
-  findTab:SetPoint(corner, win, edge, x, -(HEAD_H + 6))
+  local bar = ns.TopBar()
+  findTab:SetPoint(corner, win, edge, x, -(bar + 6))
   tab:ClearAllPoints()
-  tab:SetPoint(corner, win, edge, x, -(HEAD_H + 6 + FIND_H + 4))
+  tab:SetPoint(corner, win, edge, x, -(bar + 6 + FIND_H + 4))
   -- the arrow points the way the drawer will go: left (towards the window) when it is out
   tab.arrow:SetRotation((W.membersShown == out) and math.pi / 2 or -math.pi / 2)
   local th = ns.Theme()
@@ -2155,13 +2179,14 @@ local function PlaceDrawer()
   W.findTex:SetVertexColor(H(W.searchShown and th.text or th.dim))
   tab:SetShown(not W.minimized and not W.slide)
   findTab:SetShown(not W.minimized and not W.slide)
-  -- the gear, under the other two. Minimized, it is the only one left, beside what remains.
+  -- the gear, under the other two. Minimized, it is put away (a tab sticking out of a small
+  -- window looks bulky), unless the settings are still out: then its arrow is how you close them.
   local gear = W.gearTab
   local small = W.minimized and not W.slide
   gear:ClearAllPoints()
   gear:SetPoint(corner, win, edge, (small and W.drawerWhich ~= "settings") and 0 or x,
-    small and -(HEAD_H + COMP_H - FIND_H) / 2 or -(HEAD_H + 6 + FIND_H + 4 + 44 + 4))
-  gear:SetShown(not W.slide)
+    small and -(HEAD_H + COMP_H - FIND_H) / 2 or -(bar + 6 + FIND_H + 4 + 44 + 4))
+  gear:SetShown(not W.slide and not (small and not W.settingsShown))
   -- open, its picture is the same arrow as the search tab's: back towards the window
   local face = W.settingsShown and (out and "in-left" or "in-right") or "gear"
   if W.gearMode ~= face then
@@ -2220,7 +2245,7 @@ end
 -- Room taken beside the window on the given side (used to place the settings panel).
 function ns.SideInset(side)
   if DrawerSide() ~= side then return 0 end
-  if W.minimized then return W.settingsShown and TAB_W + DrawerWidth("settings") or TAB_W end
+  if W.minimized then return W.settingsShown and TAB_W + DrawerWidth("settings") or 0 end
   local which = (W.searchShown and "search") or (W.settingsShown and "settings") or (W.membersShown and "members")
   return TAB_W + (which and DrawerWidth(which) or 0)
 end
@@ -2358,6 +2383,7 @@ function ns.ToggleSearch(words)
 end
 
 function ns.ApplyLock()
+  if W.btnMin and cfg.inputTop then ns.PlaceBars() end
   if W.grip then W.grip:SetShown(not cfg.locked and not W.minimized and not W.slide) end
   if W.split then W.split:SetShown(not cfg.locked and W.railOpen) end
   if W.lockTex then
@@ -2378,18 +2404,45 @@ end
 
 -- The input line sits under the chat, beside the channel list's foot, not under it.
 -- Minimized there is no list, so it takes the whole width.
+-- With the input line on top (Settings > Window) everything here is turned upside down: the
+-- input line takes the top, the title bar the bottom, and the list runs between them.
 local function PlaceComp()
-  local comp = W.comp
-  if not comp then return end
-  comp:ClearAllPoints()
-  comp:SetPoint("BOTTOMRIGHT")
-  if W.minimized and not W.slide then
-    comp:SetPoint("BOTTOMLEFT")
+  local comp, head, rail = W.comp, W.head, W.rail
+  if not (comp and W.csep) then return end
+  local up = cfg.inputTop and true or false
+  local edge, other = up and "TOP" or "BOTTOM", up and "BOTTOM" or "TOP"
+  head:ClearAllPoints()
+  head:SetPoint(other .. "LEFT")
+  head:SetPoint(other .. "RIGHT")
+  rail:ClearAllPoints()
+  if up then
+    rail:SetPoint("TOPLEFT", W.chrome, "TOPLEFT", 0, 0)
+    rail:SetPoint("BOTTOMLEFT", head, "TOPLEFT")
   else
-    comp:SetPoint("BOTTOMLEFT", W.rail, "BOTTOMRIGHT")
+    rail:SetPoint("TOPLEFT", head, "BOTTOMLEFT")
+    rail:SetPoint("BOTTOMLEFT", W.chrome, "BOTTOMLEFT", 0, 0)
+  end
+  comp:ClearAllPoints()
+  comp:SetPoint(edge .. "RIGHT")
+  if W.minimized and not W.slide then
+    comp:SetPoint(edge .. "LEFT")
+  else
+    comp:SetPoint(edge .. "LEFT", rail, edge .. "RIGHT")
   end
   comp:SetHeight(COMP_H)
+  -- the thin lines of the square look sit on the edge that faces the chat
+  W.hsep:ClearAllPoints()
+  W.hsep:SetPoint(edge .. "LEFT")
+  W.hsep:SetPoint(edge .. "RIGHT")
+  W.csep:ClearAllPoints()
+  W.csep:SetPoint(other .. "LEFT")
+  W.csep:SetPoint(other .. "RIGHT")
+  -- the resize grip is in the bottom corner: the title bar's buttons stand clear of it while it shows
+  local grip = up and not cfg.locked and not (W.minimized and not W.slide)
+  W.btnMin:ClearAllPoints()
+  W.btnMin:SetPoint("RIGHT", grip and -17 or -3, 0)
 end
+ns.PlaceBars = PlaceComp
 
 -- Draw the window at height h, part way between the two sizes.
 local function SlideTo(h)
@@ -2946,7 +2999,7 @@ ns.OnRecord = function(conv, rec)
         W.awayMarked, W.newMark = true, rec
         ns.RenderAll()
       else
-        ns.RenderAppend(rec)
+        ns.GlideAdd(W.smf, function() ns.RenderAppend(rec) end, rec.old)
       end
     end
   end
@@ -2964,7 +3017,8 @@ ns.OnRecord = function(conv, rec)
 
   if rec.old or rec.mine or rec.from then return end      -- a copy: the original did the alerting
   if muted and isWhisper then return end
-  if cfg.wakeOnMessage and W.idle and ns.WakesIdle(conv, rec, isWhisper, muted) then ns.Wake() end
+  -- what shows in the activity panel or the second window is already on screen: it does not wake idle
+  if cfg.wakeOnMessage and W.idle and not inDrawer and ns.WakesIdle(conv, rec, isWhisper, muted) then ns.Wake() end
 
   -- the drawer's text stays on screen while the window is faded, so it counts either way
   local visible = (active and not W.idle and not W.minimized) or inDrawer
@@ -3037,6 +3091,8 @@ local EB_PARTS = { "Left", "Mid", "Right", "FocusLeft", "FocusMid", "FocusRight"
 
 -- The input line fills the room under the chat, less a button for emotes at its end.
 -- Set to Rounded it is a taller pill.
+-- The header before what you type ("To Name:", "Guild:") is a little smaller than the chat text.
+function ns.InputSize() return max(9, (cfg.fontSize or 13) - 2) end
 local EMOJI_W = 28
 local HEAD_X = 3            -- how far from the left edge of the box the input line's header starts
 local function SeatEditBox(eb)
@@ -3053,7 +3109,7 @@ local function SeatEditBox(eb)
   local head = eb.header or (eb.GetName and _G[eb:GetName() .. "Header"])
   if head and head.GetPoint and head.SetPoint then
     head:ClearAllPoints()
-    head:SetPoint("TOPLEFT", eb, "TOPLEFT", HEAD_X, 1)    -- a hair above the text line, which sits a little low in the box
+    head:SetPoint("TOPLEFT", eb, "TOPLEFT", HEAD_X, 0)    -- level with the text line, which sits a little low in the box
   end
 end
 
@@ -3152,6 +3208,11 @@ function ns.SetupEditBoxes()
         if eb.focusMid then eb.focusMid:SetAlpha(0) end
         if eb.focusRight then eb.focusRight:SetAlpha(0) end
         eb:SetFont(FontPath(), cfg.fontSize, "")
+        for _, part in ipairs({ "header", "headerSuffix" }) do
+          local fs = eb[part] or _G[name .. (part == "header" and "Header" or "HeaderSuffix")]
+          if fs and fs.SetFont then fs:SetFont(FontPath(), ns.InputSize(), "") end
+        end
+        if ns.ShortHeader then ns.ShortHeader(eb) end        -- the header's width follows its size
         if eb.SetTextInsets then eb:SetTextInsets(2, 2, 0, 0) end
         -- wrapping: the game's line is one long line that scrolls sideways. As a multi-line box
         -- the text wraps (and the input line grows with it); Enter still sends (see KeepOneMessage).
@@ -3388,6 +3449,20 @@ function ns.OpenInput()
   if eb then Activate(eb) end
 end
 
+ns.TargetUsable = TargetUsable
+
+-- The chat menu: address the input line to a channel, opening it. What is typed stays.
+function ns.StartChat(target)
+  if ChatLocked() then
+    ns.Print("the game limits addon chat here. Press Enter to type.")
+    return
+  end
+  local eb = ActiveEditBox()
+  if not eb then return end
+  Activate(eb)
+  WriteTarget(eb, target)
+end
+
 -- Put text (an emote, a face, a marker) in the input line, opening it if need be.
 function ns.InsertText(text)
   if ChatLocked() then
@@ -3553,6 +3628,7 @@ local function IdleCheck(dt)
   local active = W.win:IsMouseOver()
   if not active and ns.SettingsOpen and ns.SettingsOpen() then active = true end
   if not active and ns.CopyOpen and ns.CopyOpen() then active = true end
+  if not active and ns.ChatMenuOpen and ns.ChatMenuOpen() then active = true end
   if not active and ns.SecondMouseOver and ns.SecondMouseOver() then active = true end
   if not active and W.searchShown then active = true end      -- reading results: stay bright
   if not active and W.chrome:IsShown() then
@@ -3708,6 +3784,7 @@ local function Tick(self, dt)
   if W.railAnim then AnimateRail(step) end
   if W.railDrag then DragRail() end
   AnimateDrawer(dt)
+  if next(ns.glides) then ns.Safe(ns.GlideTick, step) end
   if ns.TopDrawerTick then ns.Safe(ns.TopDrawerTick, step) end
   if ns.SecondTick then ns.Safe(ns.SecondTick) end
   if #W.toasts > 0 then ToastTick() end
@@ -3760,8 +3837,8 @@ local function Tick(self, dt)
   end
   local typing, waiting, hasText = InputState()
   W.typeHere:SetShown(not typing and not waiting and not W.idle)
-  -- text left in the line (not in focus) is all that shows there
-  W.placeholder:SetShown(not typing and not hasText and not W.idle)
+  -- no hint text in the line: an empty box is empty, and text left in it is all that shows
+  W.placeholder:SetShown(false)
 
   if W.slow >= 1 then
     W.slow = 0
@@ -3796,6 +3873,7 @@ function ns.ApplyTheme()
   W.lockTex:SetVertexColor(H(th.dim))
   ns.PaintIdleSwitch()
   W.copyTex:SetVertexColor(H(th.dim))
+  if W.chatTex then W.chatTex:SetVertexColor(H(th.dim)) end
   if W.archTex then W.archTex:SetVertexColor(H(th.dim)) end
   W.railTab.arrow:SetVertexColor(H(th.dim))
   PlaceDrawer()                                   -- the side tabs' arrows
@@ -3973,6 +4051,201 @@ end
 
 ns.ApplyLook = ApplyLook
 
+-- ---------------------------------------------------------------------------
+-- Chat that comes in at the top and flows down (Settings > Chat). The message frame does the
+-- stacking itself (its insert mode); here the modes are set, the lines of one message are put
+-- in the right order (RenderRec), and the little arrows that sit on the chat's edges are moved
+-- to the opposite edge, pointing the other way. Every chat view registers itself here.
+-- ---------------------------------------------------------------------------
+ns.flowViews = {}
+
+-- view = { smf = frame, jump = { f, point, rel, relPoint, x, y, tex, rot }, up = {...}, new = {...} }
+function ns.FlowRegister(view) ns.flowViews[#ns.flowViews + 1] = view end
+
+-- Does chat flow down in this frame? The activity panel and the second window can each be
+-- left out of "Reverse chat flow" (smf.flowSkip names the setting that does it).
+function ns.FlowDown(smf)
+  return (cfg.flowDown and not (smf and smf.flowSkip and cfg[smf.flowSkip])) and true or false
+end
+
+-- The game's name for the mode has changed between versions (a word or a number, in any
+-- case): try the likely ones and keep the one it takes. Returns what worked, for /blizzcord flow.
+function ns.SetFlow(smf)
+  if not (smf and smf.SetInsertMode) then return nil end
+  local down = ns.FlowDown(smf)
+  if not down and not smf.bzFlow then return "unchanged" end      -- never touched: the game's own way
+  local tries = down and { _G.SCROLLING_MESSAGE_FRAME_INSERT_MODE_TOP, "TOP", "top" }
+    or { _G.SCROLLING_MESSAGE_FRAME_INSERT_MODE_BOTTOM, "BOTTOM", "bottom" }
+  for i = 1, 3 do
+    local v = tries[i]
+    if v ~= nil and pcall(smf.SetInsertMode, smf, v) then
+      local got = smf.GetInsertMode and smf:GetInsertMode()
+      if type(got) ~= "string" or got:lower() == (down and "top" or "bottom") then
+        smf.bzFlow = true
+        ns.flowUsed = tostring(v) .. (got ~= nil and (" -> " .. tostring(got)) or "")
+        return ns.flowUsed
+      end
+    end
+  end
+  return "refused"
+end
+
+function ns.FlowFlip(pt)
+  return (pt:gsub("TOP", "\1"):gsub("BOTTOM", "TOP"):gsub("\1", "BOTTOM"))
+end
+
+function ns.FlowMirror(spec, down)
+  if not spec then return end
+  local f = spec.f
+  f:ClearAllPoints()
+  if down then
+    f:SetPoint(ns.FlowFlip(spec.point), spec.rel, ns.FlowFlip(spec.relPoint), spec.x, -spec.y)
+  else
+    f:SetPoint(spec.point, spec.rel, spec.relPoint, spec.x, spec.y)
+  end
+  if spec.tex then spec.tex:SetRotation(down and spec.rot + math.pi or spec.rot) end
+end
+
+function ns.ApplyFlow(quiet)
+  for _, v in ipairs(ns.flowViews) do
+    if not quiet then v.smf:Clear() end
+    ns.SetFlow(v.smf)
+    local down = ns.FlowDown(v.smf)
+    ns.FlowMirror(v.jump, down)
+    ns.FlowMirror(v.up, down)
+    ns.FlowMirror(v.new, down)
+  end
+  if not quiet then ns.RenderAll() end
+end
+
+-- ---------------------------------------------------------------------------
+-- Smooth chat. The message frame itself jumps when a line is added; to glide instead, it sits
+-- in a clipping box (ns.ChatBox). A new message is added with the frame shifted back to where
+-- the old lines were, and the shift then eases away, so the lines slide into place and the new
+-- one slides in from below (or from above where chat flows down). The final place is always
+-- the frame's own, so a wrong guess about the height only costs a few pixels at the start.
+-- ---------------------------------------------------------------------------
+ns.glides = {}
+
+-- The frame and the box around it. Anchor the box where the frame used to go. The box
+-- sits at the level the frame itself used to have (default: 5 above its parent): a clipping
+-- box may be drawn as one piece at its own level, and it must be above the backgrounds.
+function ns.ChatBox(name, parent, level)
+  level = level or (parent:GetFrameLevel() + 5)
+  local clip = CreateFrame("Frame", nil, parent)
+  clip:SetClipsChildren(true)
+  clip:SetFrameLevel(level)
+  local smf = CreateFrame("ScrollingMessageFrame", name, clip)
+  smf:SetFrameLevel(level)
+  smf:SetAllPoints(clip)
+  smf.clip, clip.smf = clip, smf
+  smf.glideShift = 0
+  local clear = smf.Clear                       -- a fresh drawing never glides
+  smf.Clear = function(self, ...)
+    ns.GlideSet(self, 0)
+    return clear(self, ...)
+  end
+  return smf, clip
+end
+
+-- Shift the frame inside its box by `shift` (pixels, 0 at rest).
+function ns.GlideSet(smf, shift)
+  smf.glideShift = shift
+  local clip = smf.clip
+  if not clip then return end
+  local y = ns.FlowDown(smf) and shift or -shift
+  smf:SetPoint("TOPLEFT", clip, "TOPLEFT", 0, y)
+  smf:SetPoint("BOTTOMRIGHT", clip, "BOTTOMRIGHT", 0, y)
+  if shift == 0 then ns.glides[smf] = nil end
+end
+
+-- How tall `text` comes out when laid in the frame's width (a blank line is one line).
+function ns.LineHeight(smf, text)
+  local m = smf.ruler
+  if not m then
+    m = smf.clip:CreateFontString(nil, "OVERLAY")
+    m:SetWordWrap(true)
+    m:Hide()
+    smf.ruler = m
+  end
+  local font, size, flags = smf:GetFont()
+  m:SetFont(font or ns.FontPath(), size or cfg.fontSize, flags or "")
+  m:SetWidth(max(40, (smf:GetWidth() or 0) - 2))
+  m:SetText("Ay")
+  local one = max(1, m:GetStringHeight() or 1)
+  local space = smf.GetSpacing and smf:GetSpacing() or 1
+  if text:find("^%s*$") then return one + space end
+  m:SetText(text)
+  local h = m:GetStringHeight() or one
+  return h + floor(h / one + 0.5) * space
+end
+
+-- Run `add` (which adds lines to the frame); the lines glide in when that makes sense.
+function ns.GlideAdd(smf, add, skip)
+  if skip or cfg.smooth == false or not (smf and smf.clip and smf:IsVisible())
+      or (smf:GetScrollOffset() or 0) > 0 or W.minimized or W.slide or W.idle then
+    return add()
+  end
+  local grown = 0
+  local plain = smf.AddMessage
+  smf.AddMessage = function(self, text, ...)
+    if type(text) == "string" and not ns.issecret(text) then
+      local good, h = pcall(ns.LineHeight, self, text)       -- a wrong guess must never lose the line
+      if good and type(h) == "number" then grown = grown + h end
+    end
+    return plain(self, text, ...)
+  end
+  local ok, a, b = pcall(add)
+  smf.AddMessage = plain                          -- back to the frame's own (never nil: the game keeps
+                                                  -- its methods on the frame itself)
+  if not ok then error(a, 0) end
+  if grown > 0 then
+    local from = min(90, (smf.glideShift or 0) + grown)
+    smf.glide = { from = from, t = 0 }
+    ns.glides[smf] = true
+    ns.GlideSet(smf, from)
+  end
+  return a, b
+end
+
+-- Slide the newest line of the main chat in once more (the Glide time slider lets go).
+function ns.GlidePreview()
+  local smf = W.smf
+  if not (smf and smf.clip and smf:IsVisible()) or cfg.smooth == false then return end
+  local from = 40
+  smf.glide = { from = from, t = 0 }
+  ns.glides[smf] = true
+  ns.GlideSet(smf, from)
+end
+
+-- Called every frame: eases each shifted frame back to rest.
+function ns.GlideTick(dt)
+  for smf in pairs(ns.glides) do
+    local g = smf.glide
+    if not g then
+      ns.GlideSet(smf, 0)
+    else
+      g.t = g.t + dt
+      local p = min(1, g.t / ((cfg.smoothMs or 200) / 1000))
+      local ease = 1 - (1 - p) * (1 - p) * (1 - p)
+      ns.GlideSet(smf, p >= 1 and 0 or g.from * (1 - ease))
+      if p >= 1 then smf.glide = nil end
+    end
+  end
+end
+
+-- The input line moved to the top or back to the bottom (Settings > Window).
+function ns.ApplyInputPos()
+  if not W.smf then return end
+  PlaceComp()
+  LayoutSMF()
+  PlaceDrawer()
+  if ns.PlaceTopDrawer then ns.PlaceTopDrawer() end
+  ns.RefreshRail()
+  ns.SeatEditBoxes()
+  W.look = nil
+end
+
 function ns.BuildWindow()
   if W.win then return end
   W.rows, W.groupLabels, W.memberRows, W.toastPool = {}, {}, {}, {}
@@ -4020,6 +4293,7 @@ function ns.BuildWindow()
   hsep:SetPoint("BOTTOMRIGHT")
   hsep:SetHeight(1)
   RegTex(hsep, "sep")
+  W.hsep = hsep
   W.hard = { hsep }                          -- the hard lines the rounded look drops
   head:EnableMouse(true)
   head:RegisterForDrag("LeftButton")
@@ -4135,12 +4409,17 @@ function ns.BuildWindow()
     ns.PaintIdleSwitch()
   end
 
+  -- the chat menu (slash commands, emotes, languages), left of the idle switch
+  W.btnChat, W.chatTex = IconButton("chat.tga", 13, "Chat menu", function(self) ns.ToggleChatMenu(self) end)
+  W.btnChat:SetPoint("RIGHT", W.btnIdle, "LEFT", -2, 0)
+  W.btnChat:HookScript("OnHide", function() ns.CloseChatMenu() end)
+
   W.title = FS(head, 13, "text", "")
   W.title:SetPoint("LEFT", head, "LEFT", 10, 0)
   W.title:SetHeight(16)
   W.topic = FS(head, 11, "dim", "")
   W.topic:SetPoint("LEFT", W.title, "RIGHT", 8, 0)
-  W.topic:SetPoint("RIGHT", W.btnIdle, "LEFT", -6, 0)
+  W.topic:SetPoint("RIGHT", W.btnChat, "LEFT", -6, 0)
   W.topic:SetHeight(14)
   W.topic:SetWordWrap(false)
 
@@ -4207,6 +4486,8 @@ function ns.BuildWindow()
   csep:SetPoint("TOPRIGHT")
   csep:SetHeight(1)
   RegTex(csep, "sep")
+  W.csep = csep
+  PlaceComp()
   W.hard[#W.hard + 1] = csep
   local inbg = comp:CreateTexture(nil, "BACKGROUND", nil, 1)
   inbg:SetPoint("TOPLEFT", 6, -3)
@@ -4387,8 +4668,8 @@ function ns.BuildWindow()
   end)
 
   -- message frame ----------------------------------------------------------
-  local smf = CreateFrame("ScrollingMessageFrame", "BlizzcordMessages", win)
-  W.smf = smf
+  local smf, box = ns.ChatBox("BlizzcordMessages", win)
+  W.smf, W.chatBox = smf, box
   smf:SetFrameLevel(win:GetFrameLevel() + 5)
   smf:SetFading(false)
   smf:SetMaxLines(700)
@@ -4515,6 +4796,10 @@ function ns.BuildWindow()
   go:SetScript("OnLeave", function() GameTooltip:Hide() end)
   read:SetScript("OnLeave", function() GameTooltip:Hide() end)
   bar:Hide()
+  ns.FlowRegister({ smf = smf,
+    jump = { f = jump, point = "BOTTOM", rel = box, relPoint = "BOTTOM", x = 0, y = 4, tex = W.jumpTex, rot = math.pi },
+    up = { f = up, point = "TOPRIGHT", rel = box, relPoint = "TOPRIGHT", x = -1, y = -1, tex = W.upTex, rot = 0 },
+    new = { f = bar, point = "TOP", rel = box, relPoint = "TOP", x = 0, y = -3, tex = W.newTex, rot = 0 } })
 
   win:SetScript("OnUpdate", Tick)
 
@@ -4523,6 +4808,7 @@ function ns.BuildWindow()
   W.membersShown = cfg.members
   if ns.BuildTopDrawer then ns.BuildTopDrawer() end
   if ns.BuildSecond then ns.BuildSecond() end
+  ns.ApplyFlow(true)
   ApplyColors()
   ApplyRail()
   W.drawerCur = W.membersShown and MEMBERS_W or 0
@@ -4535,6 +4821,7 @@ function ns.BuildWindow()
   W.lockTex:SetVertexColor(H(ns.Theme().dim))
   ns.PaintIdleSwitch()
   W.copyTex:SetVertexColor(H(ns.Theme().dim))
+  W.chatTex:SetVertexColor(H(ns.Theme().dim))
   if W.archTex then W.archTex:SetVertexColor(H(ns.Theme().dim)) end
   if cfg.minimized then ns.SetMinimized(true, false) end
   ns.ApplyLock()

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.8.0
+- New: a chat menu. The speech bubble in the title bar opens the slash commands (under "Chat"), emotes, voice emotes
+  and languages.
+- New: smooth chat movement. New messages glide into place instead of jumping. It is on by default, with its speed
+  ("Glide time") in Settings > Chat.
+- New: a Developer window, from the wrench button in the settings, for advanced and experimental options:
+  - "Input line on top": the input line and the title bar swap places.
+  - "Reverse chat flow": new messages come in at the top. The activity panel and the second window can each be left out.
+  - "Show the game's chat": Blizzard's chat windows beside Blizzcord, which is the only way to see the combat log.
+  - "Middle-click closes a chat", "Show a typing cursor" and the sample chat buttons, moved here from Settings > Chat.
+- Changed: sending a message no longer switches the view when that chat is already showing, whether in a feed, a
+  combined view, the activity panel or the second window.
+- Changed: messages you can already see in the activity panel or second window no longer wake an idle window.
+- Changed: the side tabs are hidden while the window is minimized.
+- Changed: the "click or press Enter to chat" hint is gone from the input line, and the "To" name before your text is
+  a little smaller.
+- Fixed: loot, money and system lines showed more than once if several of the game's chat windows listed them.
+  Lines already saved twice are left as they are.
+- Fixed: a second typing cursor could be left behind after right-clicking a name and choosing Whisper.
+- Fixed: the raid sample chat gave an error on some clients.
+
 ## 1.7.2
 - New: pick a color for your own messages. In the custom theme builder (Settings > Look) there is a new "Your messages"
   color. Left alone, your messages stay pink.

@@ -5,7 +5,7 @@
 local _, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.7.2"
+ns.VERSION = "1.8.0"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
@@ -16,7 +16,13 @@ ns.DEFAULTS = {
   inputStyle   = "pill",      -- the input line: pill (a taller rounded line) | plain (a flat strip)
   shape        = "round",     -- the window's look: round (always, in the game) | square (tests only)
   scale        = 1,           -- window size, 0.7 to 1.5
-  ownCaret     = true,        -- draw our own blinking typing cursor on the input line (Settings > Chat)
+  smoothMs     = 200,         -- how long a new line takes to glide in, in milliseconds
+  smooth       = true,        -- new chat glides into place (Settings > Chat)
+  flowDown     = false,       -- new chat comes in at the top and flows down (Settings > Chat)
+  flowSkipActivity = false,   -- leave the activity panel out of that (Developer)
+  flowSkipSecond = false,     -- leave the second window out of that (Developer)
+  inputTop     = false,       -- the input line on top and the title bar at the bottom (Settings > Window)
+  ownCaret     = true,       -- draw our own blinking typing cursor on the input line (Settings > Chat)
   middleClose  = false,       -- middle-click on a chat in the list closes it (Settings > Chat)
   clearOnLogout = false,      -- erase the saved chat each time you log out (never on /reload)
   archiveRotate = true,       -- Forever: chat older than a day moves into the Archive addon at logout

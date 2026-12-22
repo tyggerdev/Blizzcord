@@ -20,8 +20,10 @@ local function Picked(conv) return ns.FeedMatches(cfg.secondFeeds, conv) end
 
 local function Shown() return S.frame ~= nil and S.frame:IsShown() end
 
-local function Add(rec)
-  S.smf:AddMessage(ns.FeedLine(rec, rec.secret and "" or ns.FeedSource(rec, S.many)))
+local function Add(rec, bulk)
+  ns.GlideAdd(S.smf, function()
+    S.smf:AddMessage(ns.FeedLine(rec, rec.secret and "" or ns.FeedSource(rec, S.many)))
+  end, bulk or rec.old)
 end
 
 -- Faded right out with the main window: nothing to see, so nothing counts as read here.
@@ -69,7 +71,7 @@ function ns.SecondRender()
   S.many, S.sig = #list > 1, ns.FeedSignature(list)
   local all = ns.FeedRecords(list, KEEP)
   smf:Clear()
-  for _, rec in ipairs(all) do Add(rec) end
+  for _, rec in ipairs(all) do Add(rec, true) end
   smf:ScrollToBottom()
   smf:SetScrollOffset(scroll or 0)
   S.title:SetText(Title())
@@ -423,10 +425,10 @@ local function Build()
   end)
   close:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-  local smf = CreateFrame("ScrollingMessageFrame", "BlizzcordSecondMessages", f)
+  local smf, box = ns.ChatBox("BlizzcordSecondMessages", f, f:GetFrameLevel() + 3)
   S.smf = smf
-  smf:SetPoint("TOPLEFT", 10, -(HEAD + 6))
-  smf:SetPoint("BOTTOMRIGHT", -10, 9)
+  box:SetPoint("TOPLEFT", 10, -(HEAD + 6))
+  box:SetPoint("BOTTOMRIGHT", -10, 9)
   smf:SetFrameLevel(f:GetFrameLevel() + 3)
   smf:SetFading(false)
   smf:SetMaxLines(KEEP * 2)
@@ -477,6 +479,10 @@ local function Build()
   S.upArrow:SetPoint("CENTER")
   up:SetScript("OnClick", function() ns.ScrollUpClick(smf) end)
   up:Hide()
+  smf.flowSkip = "flowSkipSecond"
+  ns.FlowRegister({ smf = smf,
+    jump = { f = jump, point = "BOTTOMRIGHT", rel = box, relPoint = "BOTTOMRIGHT", x = -12, y = 1, tex = S.jumpArrow, rot = math.pi },
+    up = { f = up, point = "TOPRIGHT", rel = box, relPoint = "TOPRIGHT", x = -1, y = -1, tex = S.upArrow, rot = 0 } })
 
   local grip = CreateFrame("Button", nil, f)
   S.grip = grip
@@ -547,7 +553,10 @@ function ns.SecondFont(path)
 end
 
 local function Show()
-  if not S.frame then Build() end
+  if not S.frame then
+    Build()
+    ns.ApplyFlow(true)          -- built after login: give it the chat direction now
+  end
   S.frame:Show()
   ns.SecondPlace()
   ns.ApplyColors()

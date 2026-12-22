@@ -836,7 +836,7 @@ local function NewPreview(parent)
     Write("line5", th.text, Who("DRUID", "8:06", "Aria"))
     Write("line6", th.mine or whisper, "   wouldn't miss it")
     Write("jumpText", th.onAccent, "Jump to present")
-    Write("placeholder", th.faint, "Press Enter to chat")
+    Write("placeholder", th.faint, "")
     self.key = key
   end
 
@@ -1020,21 +1020,20 @@ function PAGES.chat(p)
     function(v) ns.Set("reactions", v); ns.RenderAll() end,
     "Hover a message to react to it. Only people using Blizzcord see reactions, and nothing is posted in chat. Works in guild, group, whispers and custom channels, not in Say or the public channels.")
   y = y + 22
-  Toggle(p, y, "Middle-click closes a chat", function() return cfg.middleClose end,
-    function(v)
-      ns.Set("middleClose", v and true or false)
-      ns.ApplyMiddleClose()
-    end,
-    "Click a whisper or group chat in the channel list with the middle mouse button to close it, like a tab. It only listens while the mouse is over the list, so your key bindings work as usual everywhere else. Closing never deletes saved chat. A small x also shows on those rows when you hover them, whether this is on or not.")
-  y = y + 22
-  Toggle(p, y, "Show a typing cursor", function() return cfg.ownCaret ~= false end,
-    function(v) ns.Set("ownCaret", v and true or false) end,
-    "Draws a blinking bar in the input line where the text cursor is, so you can see where to fix a word. Turn it off if you see two cursors.")
-  y = y + 22
   Toggle(p, y, "Show emotes as emoticons", function() return cfg.facePics ~= false end,
     function(v) ns.Set("facePics", v and true or false); ns.RenderAll() end,
     "Typed emoticons like :) and <3 appear as little pictures in chat. What is sent is still the text, so people without Blizzcord see it as usual.")
   y = y + 22
+  Toggle(p, y, "Smooth chat movement", function() return cfg.smooth ~= false end,
+    function(v) ns.Set("smooth", v and true or false) end,
+    "New messages glide into place instead of jumping, including the ones you send. Turn it off for the plain way.")
+  y = y + 24
+  Slider(p, y, "Glide time", 40, 600, 10,
+    function() return cfg.smoothMs or 200 end,
+    function(v) ns.Set("smoothMs", floor(v / 10 + 0.5) * 10) end,
+    function(v) return floor(v / 10 + 0.5) * 10 .. " ms" end,
+    function() ns.GlidePreview() end)
+  y = y + 36
   if ns.IS_FOREVER then
     Toggle(p, y, "Move older chat to the Archive", function() return cfg.archiveRotate ~= false end,
       function(v) ns.Set("archiveRotate", v and true or false) end,
@@ -1052,13 +1051,6 @@ function PAGES.chat(p)
     "Erases this character's saved chat and its Archive, including what search can find, each time you log out. Off by default. /reload never erases it. Switching it on asks you to confirm first.")
   y = y + 28
 
-  -- sample chat and a pretend instance (the same as /blizzcord test <kind>)
-  local function Test(kind) ns.Safe(ns.RunTest, kind) end
-  Label(p, "Test  (samples aren't saved; don't reply to them)", y)
-  Buttons(p, y + 15, {
-    { "Whisper", "whisper" }, { "Party", "party" }, { "Raid", "raid" }, { "All chat", "" },
-  }, Test)
-  Buttons(p, y + 39, { { "Enter instance", "enter" }, { "Leave instance", "leave" } }, Test)
 end
 local function Divider(parent, y)
   local line = parent:CreateTexture(nil, "BORDER")
@@ -1983,6 +1975,137 @@ local function LayoutTabs()  local avail = PANEL_W - TAB_EDGE * 2 - TAB_GAP * (#
   ShapeTabs()
 end
 
+-- ---------------------------------------------------------------------------
+-- The developer window (the "Dev" button in the settings title bar): experiments and the
+-- sample-chat tools, kept apart from the everyday settings. It is its own window, so it can
+-- stay open while you try things, and it moves by its title.
+-- ---------------------------------------------------------------------------
+local DEV_H = 308
+
+-- A small indented checkbox: a choice that belongs to the switch above it.
+local function SubCheck(parent, y, text, getter, setter, tip)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(INNER_W - 12, 18)
+  b:SetPoint("TOPLEFT", 24, -y)
+  local edge = b:CreateTexture(nil, "BORDER")
+  edge:SetSize(13, 13)
+  edge:SetPoint("LEFT")
+  local inner = b:CreateTexture(nil, "ARTWORK")
+  inner:SetSize(11, 11)
+  inner:SetPoint("CENTER", edge)
+  local mark = b:CreateTexture(nil, "OVERLAY")
+  mark:SetSize(17, 17)
+  mark:SetPoint("CENTER", edge)
+  mark:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+  b.fs = FS(b, 12, "text", "")
+  b.fs:SetPoint("LEFT", edge, "RIGHT", 7, 0)
+  b.fs:SetText(text)
+  b:SetScript("OnClick", function()
+    setter(not getter())
+    Refresh()
+  end)
+  if tip then Tooltip(b, text, tip) end
+  OnRefresh(function()
+    local th = ns.Theme()
+    local r, g, bl = H(th.faint)
+    edge:SetColorTexture(r, g, bl, 1)
+    r, g, bl = H(th.win)
+    inner:SetColorTexture(r, g, bl, 1)
+    mark:SetShown(getter() and true or false)
+  end)
+  return b
+end
+
+local function BuildDev()
+  if S.dev then return S.dev end
+  local w = CreateFrame("Frame", "BlizzcordDeveloper", UIParent)
+  S.dev = w
+  w:SetFrameStrata("DIALOG")
+  w:SetFrameLevel(S.panel:GetFrameLevel() + 20)
+  w:SetSize(PANEL_W, DEV_H)
+  w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+  w:SetClampedToScreen(true)
+  w:SetMovable(true)
+  w:EnableMouse(true)
+  w:Hide()
+  if _G.UISpecialFrames then tinsert(UISpecialFrames, "BlizzcordDeveloper") end    -- Esc closes it
+
+  ns.RoundBox(w, "win", "panel", "border"):Wash(0.85)
+  local title = FS(w, 13, "text", "")
+  title:SetPoint("TOPLEFT", 12, -9)
+  title:SetText("Developer")
+  local drag = CreateFrame("Frame", nil, w)
+  drag:SetPoint("TOPLEFT")
+  drag:SetPoint("TOPRIGHT", -28, 0)
+  drag:SetHeight(28)
+  drag:EnableMouse(true)
+  drag:RegisterForDrag("LeftButton")
+  drag:SetScript("OnDragStart", function() w:StartMoving() end)
+  drag:SetScript("OnDragStop", function() w:StopMovingOrSizing() end)
+  local close = ns.MiniButton(w, "x", 20, 18, function() w:Hide() end, "Close")
+  close:SetPoint("TOPRIGHT", -4, -5)
+
+  local sep = w:CreateTexture(nil, "BORDER")
+  sep:SetPoint("TOPLEFT", 0, -30)
+  sep:SetPoint("TOPRIGHT", 0, -30)
+  sep:SetHeight(1)
+  RegTex(sep, "sep")
+
+  local y = 38
+  Hint(w, "Advanced settings, things still being tried, and the sample-chat tools.", y)
+  y = y + 38
+  Toggle(w, y, "Middle-click closes a chat", function() return cfg.middleClose end,
+    function(v)
+      ns.Set("middleClose", v and true or false)
+      ns.ApplyMiddleClose()
+    end,
+    "Click a whisper, party, raid or instance chat in the channel list with the middle mouse button to close it, like a tab. It only listens while the mouse is over the list, so your key bindings work as usual everywhere else. Closing never deletes saved chat. A small x also shows on those rows when you hover them, whether this is on or not.")
+  y = y + 22
+  Toggle(w, y, "Show a typing cursor", function() return cfg.ownCaret ~= false end,
+    function(v) ns.Set("ownCaret", v and true or false) end,
+    "Draws a blinking bar in the input line where the text cursor is, so you can see where to fix a word. Turn it off if you see two cursors.")
+  y = y + 22
+  Toggle(w, y, "Input line on top", function() return cfg.inputTop end, function(v)
+    ns.Set("inputTop", v and true or false)
+    ns.ApplyInputPos()
+  end, "Puts the input line where the title bar is, and the title bar at the bottom, with the channel list running between them. Try it and switch back if it feels odd.")
+  y = y + 22
+  Toggle(w, y, "Reverse chat flow", function() return cfg.flowDown end, function(v)
+    ns.Set("flowDown", v and true or false)
+    ns.ApplyFlow()
+  end, "New messages come in at the top and push older ones down, in the chat, the activity panel and the second window. Try it and switch back if it feels odd.")
+  y = y + 21
+  for _, side in ipairs({ { "flowSkipActivity", "Not in the activity panel", "The activity panel" },
+                          { "flowSkipSecond", "Not in the 2nd window", "The second window" } }) do
+    local key = side[1]
+    SubCheck(w, y, side[2], function() return cfg[key] end, function(v)
+      ns.Set(key, v and true or false)
+      if cfg.flowDown then ns.ApplyFlow() end
+    end, side[3] .. " keeps new messages coming in at the bottom. Does nothing while Reverse chat flow is off.")
+    y = y + 18
+  end
+  y = y + 3
+  Toggle(w, y, "Show the game's chat", function() return not cfg.hideStock end,
+    function(v)
+      ns.Set("hideStock", not v)
+      ns.HideStock(not v)
+    end,
+    "Shows the game's own chat windows alongside Blizzcord. The game doesn't let addons read the combat log, so this is the only way to see it. Move the window with Edit Mode (Esc > Edit Mode). You still type in Blizzcord's input line.")
+  y = y + 24
+  y = y + 6
+
+  -- sample chat and a pretend instance (the same as /blizzcord test <kind>)
+  local function Test(kind) ns.Safe(ns.RunTest, kind) end
+  Label(w, "Test  (samples aren't saved; don't reply to them)", y)
+  Buttons(w, y + 15, {
+    { "Whisper", "whisper" }, { "Party", "party" }, { "Raid", "raid" }, { "All chat", "" },
+  }, Test)
+  Buttons(w, y + 39, { { "Enter instance", "enter" }, { "Leave instance", "leave" } }, Test)
+  ns.ApplyColors()
+  return w
+end
+
+
 local function Build()
   if S.built then return end
   -- the drawer: it widens out from the window's side and shows that much of the panel
@@ -2014,6 +2137,30 @@ local function Build()
   title:SetText("Chat settings")
   local close = ns.MiniButton(p, "x", 20, 18, function() ns.SetSettingsShown(false) end, "Close")
   close:SetPoint("TOPRIGHT", -4, -5)
+  local dev = CreateFrame("Button", nil, p)
+  dev:SetSize(24, 18)
+  dev:SetPoint("RIGHT", close, "LEFT", -4, 0)
+  dev.bg = ns.Back(dev)
+  dev.icon = dev:CreateTexture(nil, "ARTWORK")
+  dev.icon:SetTexture(MEDIA .. "wrench.tga")
+  dev.icon:SetSize(13, 13)
+  dev.icon:SetPoint("CENTER")
+  dev:SetScript("OnClick", function() ns.ToggleDeveloper() end)
+  dev:SetScript("OnEnter", function(self)
+    self.bg:SetColor(unpack(ns.Theme().activebg))
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Developer options")
+    GameTooltip:AddLine("Advanced settings and experimental features (which may change or be removed), the switch for the game's own chat, and sample chat for trying things out.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  dev:SetScript("OnLeave", function(self)
+    self.bg:SetColor(unpack(ns.Theme().inbg))
+    GameTooltip:Hide()
+  end)
+  OnRefresh(function()
+    dev.bg:SetColor(unpack(ns.Theme().inbg))
+    dev.icon:SetVertexColor(H(ns.Theme().text))
+  end)
 
   for _, t in ipairs(TABS) do
     local b = CreateFrame("Button", nil, p)
@@ -2126,6 +2273,17 @@ function ns.EditFeed(id)
   if not ns.SettingsOpen() then ns.ToggleSettings() end
   ShowTab("feeds")
   S.OpenEditor(id)
+end
+
+function ns.ToggleDeveloper()
+  Build()
+  local w = BuildDev()
+  if w:IsShown() then
+    w:Hide()
+  else
+    Refresh()
+    w:Show()
+  end
 end
 
 function ns.ToggleSettings()

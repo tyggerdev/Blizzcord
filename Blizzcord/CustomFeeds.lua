@@ -190,7 +190,12 @@ function ns.FollowSent(conv, rec)
   local target = (rec.etype == "YELL" and "YELL") or ns.TargetFor(conv)
   ns.lastSent = { key = conv.key, target = target }
   if ns.W.selected[conv.key] then return false end
-  -- the second window has it on screen: this one stays put, still aimed where you spoke
+  -- the feed you are reading holds that chat: it is in view there
+  local open = ns.OpenFeed()
+  if open and ns.FeedHolds(open, conv.key) then return false end
+  -- the activity panel or the second window has it on screen: this one stays put, still
+  -- aimed where you spoke (only a chat nowhere in view brings its own view up)
+  if ns.TopDrawerShows and ns.TopDrawerShows(conv) then return false end
   if ns.SecondShows and ns.SecondShows(conv) then return false end
   ns.SendForget()                  -- the view you are leaving goes back to where it usually sends
   if not ns.GoTo(conv.key, true) then return false end

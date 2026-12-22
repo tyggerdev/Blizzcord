@@ -136,8 +136,10 @@ local Signature = ns.FeedSignature
 -- ---------------------------------------------------------------------------
 -- Messages
 -- ---------------------------------------------------------------------------
-local function Add(rec)
-  D.smf:AddMessage(ns.FeedLine(rec, rec.secret and "" or ns.FeedSource(rec, D.many)))
+local function Add(rec, bulk)
+  ns.GlideAdd(D.smf, function()
+    D.smf:AddMessage(ns.FeedLine(rec, rec.secret and "" or ns.FeedSource(rec, D.many)))
+  end, bulk or rec.old)
 end
 
 local function Heading()
@@ -187,7 +189,7 @@ function ns.RenderTopDrawer()
   D.many, D.sig = #list > 1, Signature(list)
   local all = ns.FeedRecords(list, KEEP)
   smf:Clear()
-  for _, rec in ipairs(all) do Add(rec) end
+  for _, rec in ipairs(all) do Add(rec, true) end
   smf:ScrollToBottom()
   smf:SetScrollOffset(scroll or 0)
   D.title:SetText(Heading())
@@ -517,11 +519,11 @@ function ns.BuildTopDrawer()
   tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   -- the messages sit on the window itself, so they stay when the rest fades
-  local smf = CreateFrame("ScrollingMessageFrame", "BlizzcordTopDrawer", win)
+  local smf, box = ns.ChatBox("BlizzcordTopDrawer", win)
   D.smf = smf
   smf:SetFrameLevel(win:GetFrameLevel() + 5)
-  smf:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -TITLE_H)
-  smf:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -8, 4)
+  box:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -TITLE_H)
+  box:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -8, 4)
   smf:SetFading(false)
   smf:SetMaxLines(KEEP * 2)
   smf:SetFont(ns.FontPath(), cfg.fontSize, "")
@@ -577,6 +579,10 @@ function ns.BuildTopDrawer()
   D.upArrow = uarrow
   up:SetScript("OnClick", function() ns.ScrollUpClick(smf) end)
   up:Hide()
+  smf.flowSkip = "flowSkipActivity"
+  ns.FlowRegister({ smf = smf,
+    jump = { f = jump, point = "BOTTOMRIGHT", rel = box, relPoint = "BOTTOMRIGHT", x = -1, y = 1, tex = jarrow, rot = math.pi },
+    up = { f = up, point = "TOPRIGHT", rel = box, relPoint = "TOPRIGHT", x = -1, y = -1, tex = uarrow, rot = 0 } })
 
   D.open = cfg.topOpen  D.cur = (cfg.topDrawer and D.open) and Height() or 0
 end

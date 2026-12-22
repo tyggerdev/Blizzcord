@@ -2,7 +2,7 @@
 -- The input line's own typing cursor. The game draws one too, but on some setups it does
 -- not show once there is text in the line, and without it you cannot see where a click or an
 -- arrow key put you. This draws a thin blinking bar where the text cursor is, in the color of
--- the text. Switch it off in Settings > Chat if you see two cursors.
+-- the text. Switch it off in the Developer window if you see two cursors.
 --
 -- Where the cursor is: the text up to it is measured in a hidden line of the same font. When the
 -- line has wrapped onto more lines, a second hidden line (the same width, wrapping) says which
@@ -110,12 +110,22 @@ local function Place(eb, bar)
   return true
 end
 
+-- What else decides where the bar goes and how it looks. A new header ("Tell Name:" after
+-- "Guild:") moves the start of the text and changes its color while the text stays the same.
+local function Look(eb)
+  local l, r, t = eb:GetTextInsets()
+  local cr, cg, cb
+  if eb.GetTextColor then cr, cg, cb = eb:GetTextColor() end
+  local _, size = eb:GetFont()
+  return table.concat({ tostring(l), tostring(r), tostring(t), tostring(cr), tostring(cg), tostring(cb), tostring(size) }, ",")
+end
+
 local function Update(eb)
   local bar = Bar(eb)
   if cfg.ownCaret == false or not eb:HasFocus() then bar:Hide(); return end
   local text = eb:GetText()
   if type(text) ~= "string" or ns.issecret(text) then bar:Hide(); return end
-  local now = (eb.GetCursorPosition and eb:GetCursorPosition() or #text) .. "\0" .. (eb:GetWidth() or 0) .. "\0" .. text
+  local now = (eb.GetCursorPosition and eb:GetCursorPosition() or #text) .. "\0" .. (eb:GetWidth() or 0) .. "\0" .. Look(eb) .. "\0" .. text
   if now ~= sig then
     sig, since = now, GetTime()                 -- it moved: show it solid again
     if not Place(eb, bar) then bar:Hide(); return end

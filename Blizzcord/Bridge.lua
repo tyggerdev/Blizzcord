@@ -921,13 +921,48 @@ end
 
 local seenA, seenB, seenCount = {}, {}, 0
 
-function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
+-- Lines with no lineID (loot, money, XP, system, notices...) reach us once from every chat
+-- window that shows them. Text alone can't tell a copy from a real repeat (the same loot
+-- twice), so count it per window: a line is new only when one window has now shown it more
+-- often than it has been kept. The count is forgotten a moment after the last copy.
+local CountCopy
+do
+  local TALLY_SECS = 2
+  local tally, size = {}, 0
+  function CountCopy(source, key)
+    local now = GetTime and GetTime() or 0
+    local t = tally[key]
+    if not t or now - t.at > TALLY_SECS then
+      if not t then
+        size = size + 1
+        if size > 300 then                                  -- drop the ones that have run out
+          size = 1
+          for k, v in pairs(tally) do
+            if now - v.at > TALLY_SECS then tally[k] = nil else size = size + 1 end
+          end
+        end
+      end
+      t = { seen = {}, kept = 0 }
+      tally[key] = t
+    end
+    t.at = now
+    local n = (t.seen[source] or 0) + 1
+    t.seen[source] = n
+    if n <= t.kept then return true end                     -- another window's copy
+    t.kept = n
+    return false
+  end
+end
+
+-- `source` is the chat window a line was read from (nil: it did not come from one).
+function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill, source)
   if type(msg) ~= "string" then return end
   local args = type(eventArgs) == "table" and eventArgs or nil
 
   -- The same message arrives once per Blizzard frame that shows it: drop repeats by lineID.
   local lineID = args and args[11]
-  if type(lineID) == "number" and not issecret(lineID) and lineID ~= 0 then
+  local hasID = type(lineID) == "number" and not issecret(lineID) and lineID ~= 0
+  if hasID then
     if seenA[lineID] or seenB[lineID] then
       ns.stats.dupes = ns.stats.dupes + 1
       return
@@ -937,7 +972,6 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
     if seenCount > 400 then seenB = seenA; seenA = {}; seenCount = 0 end
   end
 
-  ns.stats.lines = ns.stats.lines + 1
   local ev = event
   if type(ev) ~= "string" or issecret(ev) then ev = nil end
   local etype = ev and ev:match("^CHAT_MSG_(.+)$") or nil
@@ -950,6 +984,12 @@ function ns.Ingest(msg, r, g, b, chatTypeID, event, eventArgs, backfill)
   if not ev and not etype and plain and msg:find("|Hchannel:", 1, true) and not msg:find("|Hplayer:", 1, true) then
     etype = "CHANNEL_NOTICE"
   end
+  -- (text the game hides from addons can't be compared, so it passes as it is)
+  if source and plain and not hasID and CountCopy(source, tostring(etype) .. "\0" .. msg) then
+    ns.stats.dupes = ns.stats.dupes + 1
+    return
+  end
+  ns.stats.lines = ns.stats.lines + 1
   local cat = (etype and CAT[etype]) or "system"
 
   -- The guild message of the day belongs to Guild, not System.
@@ -1116,8 +1156,8 @@ end
 -- ---------------------------------------------------------------------------
 local bridged = {}
 
-local function Take(msg, r, g, b, chatTypeID, event, eventArgs)
-  local ok, err = pcall(ns.Ingest, msg, r, g, b, chatTypeID, event, eventArgs, false)
+local function Take(cf, msg, r, g, b, chatTypeID, event, eventArgs)
+  local ok, err = pcall(ns.Ingest, msg, r, g, b, chatTypeID, event, eventArgs, false, cf)
   if not ok then
     ns.stats.errors = ns.stats.errors + 1
     if err ~= ns.lastError then
@@ -1130,9 +1170,9 @@ end
 local function Tail(cf, msg, r, g, b, chatTypeID, accessID, typeID, event, eventArgs)
   -- A line without an event name waits one frame, in case its chat event fires after this.
   if type(event) ~= "string" and C_Timer then
-    C_Timer.After(0, function() Take(msg, r, g, b, chatTypeID, event, eventArgs) end)
+    C_Timer.After(0, function() Take(cf, msg, r, g, b, chatTypeID, event, eventArgs) end)
   else
-    Take(msg, r, g, b, chatTypeID, event, eventArgs)
+    Take(cf, msg, r, g, b, chatTypeID, event, eventArgs)
   end
 end
 
@@ -1152,7 +1192,7 @@ local function Backfill(cf)
   for i = math.max(1, n - 150), n do
     local ok2, msg, r, g, b, chatTypeID, accessID, typeID, event, eventArgs = pcall(cf.GetMessageInfo, cf, i)
     if ok2 and msg ~= nil then
-      pcall(ns.Ingest, msg, r, g, b, chatTypeID, event, eventArgs, true)
+      pcall(ns.Ingest, msg, r, g, b, chatTypeID, event, eventArgs, true, cf)
     end
   end
 end
