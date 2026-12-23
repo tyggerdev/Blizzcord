@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- New: unread whispers on LibDataBroker (LDB) displays such as Titan Panel, ChocolateBar or Bazooka. Hover to see who
+  wrote, click to open the newest one, right-click for the settings. Without such an addon nothing changes.
+
 ## 1.8.0
 - New: a chat menu. The speech bubble in the title bar opens the slash commands (under "Chat"), emotes, voice emotes
   and languages.
