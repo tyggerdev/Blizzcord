@@ -92,6 +92,8 @@ captures from the game, so fonts and spacing can differ slightly.*
   middle of the screen. Choose Right or Left in Settings > Window if you prefer.- **Alerts:** optional pop-ups and sounds for whispers, your name, your own alert words and raid
   warnings, with quiet options for combat and instances. Alerts held back while you were busy are shown
   afterwards if you did not see the messages. Put the pop-ups wherever you like.
+- **LDB display:** Titan Panel, ChocolateBar, Bazooka and other LibDataBroker bars can show your unread whispers.
+  Hover to see who wrote, click to open the newest.
 - **Your own feeds:** name them and pick any mix of chats, channels and ready-made feeds, then switch between
   them like channels. Whispers and Battle.net messages can go in a feed too, and still keep their own chats.
   You can type while reading one: the input line says where the message goes, and if the

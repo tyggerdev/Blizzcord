@@ -23,6 +23,7 @@ TopDrawer.lua
 SecondWindow.lua
 ChatMenu.lua
 Alerts.lua
+Broker.lua
 Recall.lua
 Copy.lua
 Caret.lua
