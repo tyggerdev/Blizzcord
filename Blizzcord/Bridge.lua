@@ -324,6 +324,89 @@ function ns.ChannelPlaceholder(key, label, idx)
   return c
 end
 
+-- ---------------------------------------------------------------------------
+-- Leaving a channel
+-- ---------------------------------------------------------------------------
+-- /leave, the game's Channels window and our own menu all call LeaveChannelByName. What
+-- was asked for is noted, and goes once it has left the game's channel list. A channel
+-- that only drops out (Trade outside a city) was never asked for, so it stays, greyed.
+local leaving = {}                  -- [conversation key] = when you asked
+local ASK_LASTS = 10                -- seconds for the game to act on it
+
+-- Take a channel out of the list, the open view and every feed. Its saved text is kept.
+function ns.ForgetChannel(key)
+  leaving[key] = nil
+  local c = ns.convs[key]
+  if not c then return end
+  -- its number goes to another channel sooner or later: forget that you were aiming there
+  if c.chIndex and not c.unavailable and ns.SendDropTarget then ns.SendDropTarget("CHANNEL:" .. c.chIndex) end
+  if ns.lastSent and ns.lastSent.key == key then ns.lastSent = nil end
+  local pending = ns.W.pendingSel
+  for i = pending and #pending.keys or 0, 1, -1 do
+    if ns.CanonKey(pending.keys[i]) == key then table.remove(pending.keys, i) end
+  end
+  if ns.DropFromFeeds then ns.DropFromFeeds(key) end
+  ns.convs[key] = nil
+  if ns.OnConvListChanged then ns.OnConvListChanged() end
+  if ns.OnConvClosed then ns.OnConvClosed(key) end
+  if ns.RefreshSettings then ns.RefreshSettings() end
+end
+
+-- `joined` = the keys of the channels the game lists now
+local function ForgetLeft(joined)
+  local now, gone = GetTime(), {}
+  for key, at in pairs(leaving) do
+    if now - at > ASK_LASTS then
+      leaving[key] = nil
+    elseif not joined[key] then
+      gone[#gone + 1] = key
+    end
+  end
+  for _, key in ipairs(gone) do ns.ForgetChannel(key) end
+end
+
+-- `what` is whatever the game was given: a channel's number or its name.
+function ns.LeaveAsked(what)
+  if issecret(what) or (type(what) ~= "string" and type(what) ~= "number") then return end
+  local n = tonumber(what)
+  local name = not n and lower(ns.ShortChannelName(what)) or nil
+  local long = name and ALIAS[name] and lower(ALIAS[name]) or name
+  local found = false
+  for key, c in pairs(ns.convs) do
+    local own = key:match("^ch:(.+)$")
+    local match
+    if own and n then
+      match = c.chIndex == n and not c.unavailable
+    elseif own then
+      match = own == long or own == lower(what) or lower(c.label) == name
+    end
+    if match then leaving[key], found = GetTime(), true end
+  end
+  -- the channel events normally bring this about; look again in case none arrives
+  if found then
+    for _, wait in ipairs({ 1, 3 }) do C_Timer.After(wait, function() ns.Safe(ns.EnsureBaseline) end) end
+  end
+end
+
+-- From our own right-click menu: the same request /leave makes.
+function ns.CanLeave(key)
+  local c = ns.convs[key]
+  if not (c and c.chIndex and not c.unavailable and _G.LeaveChannelByName and GetChannelName) then return false end
+  return key:find("^ch:") ~= nil and not key:find("^ch:community:")
+end
+
+function ns.LeaveChannel(key)
+  if not ns.CanLeave(key) then return end
+  local id, name = GetChannelName(ns.convs[key].chIndex)
+  if type(id) == "number" and id > 0 and type(name) == "string" and not issecret(name) then
+    LeaveChannelByName(ns.ShortChannelName(name))
+  end
+end
+
+if hooksecurefunc and _G.LeaveChannelByName then
+  hooksecurefunc("LeaveChannelByName", function(what) ns.Safe(ns.LeaveAsked, what) end)
+end
+
 function ns.WhisperConv(who)
   local key = "w:" .. lower(who)
   local c = ns.convs[key]
@@ -445,6 +528,7 @@ end
 -- Nothing in this conversation is waiting any more.
 function ns.MarkSeen(c)
   c.unread, c.mention, c.since = 0, 0, nil
+  if ns.BarSeen then ns.BarSeen(c.key) end
 end
 
 -- Whispers and group chats can be closed; the rest are hidden or muted instead.
@@ -573,6 +657,7 @@ function ns.EnsureBaseline()
         any = true
       end
     end
+    ForgetLeft(joined)                        -- the ones you asked to leave
     -- Channels we know but are no longer in: grey them out, keep them (and their selection).
     if any then
       local changed = false

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.7
+- New: an unread count on bar addons (Titan Panel, EllesmereUI's data bars and others that read LibDataBroker):
+  "Unread: whispers | guild | channels", counting messages. Mouse over it for a list of what is waiting; click a row to
+  open that chat, or right-click it for Blizzcord's menu. Clicking the entry itself brings Blizzcord up on your newest
+  unread whisper. Thanks to Scoboose for the request.
+- New: "External bar settings" at the foot of Settings > Alerts: the color of each number, and which chats count.
+  Without a bar addon nothing changes.
+- New: "List text size" in the custom theme builder (Settings > Look) sets the size of the channel list's text, saved
+  with each of your own themes. The built-in themes are unchanged.
+- New: "Leave channel" in a channel's right-click menu.
+- Fixed: a channel you left stayed in the channel list, greyed out, and could still be picked for feeds. It now goes
+  at once, and comes out of any feed, the activity panel and the second window that showed it.
+
 ## 1.8.3
 - Fixed: a "Duplicate File Load Detected" warning at login.
 - Fixed: right-clicking a name in a message did nothing for some players when the game's menu failed. Blizzcord's own

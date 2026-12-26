@@ -706,3 +706,11 @@ end
 function ns.SendSet(sig, value)
   Arch().send[sig] = value
 end
+
+-- Nothing is aimed there any more (a channel you left).
+function ns.SendDropTarget(target)
+  local send = Arch().send
+  for sig, value in pairs(send) do
+    if value == target then send[sig] = nil end
+  end
+end

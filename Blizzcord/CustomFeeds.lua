@@ -254,6 +254,29 @@ function ns.DeleteFeed(id)
   ns.RefreshRail()
 end
 
+-- A channel you left comes out of everything that had picked it: your own feeds, the
+-- activity panel, instance mode and the second window.
+function ns.DropFromFeeds(key)
+  for _, setting in ipairs({ "topFeeds", "instFeeds", "secondFeeds" }) do
+    if cfg[setting] and cfg[setting][key] then ns.SetEntry(setting, key, nil) end
+  end
+  local list, changed = {}, false
+  for i, def in ipairs(cfg.customFeeds) do
+    list[i] = def
+    if Valid(def) and def.keys[key] then
+      local copy, keys = {}, {}
+      for k, v in pairs(def) do copy[k] = v end
+      for k, v in pairs(def.keys) do
+        if k ~= key then keys[k] = v end
+      end
+      copy.keys = keys
+      list[i], changed = copy, true
+    end
+  end
+  if changed then ns.Set("customFeeds", list) end
+  if ns.DropDraftKey then ns.DropDraftKey(key) end       -- a feed being edited just now
+end
+
 -- ---------------------------------------------------------------------------
 -- The ready-made feeds
 -- ---------------------------------------------------------------------------

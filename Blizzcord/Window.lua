@@ -32,7 +32,10 @@ local SEARCH_W, SEARCH_MIN = 280, 180   -- the search drawer, narrower if the sc
 local TAB_W = 13        -- the side tabs that roll the drawers out
 local RAILTAB_W, RAILTAB_H = 14, 46      -- the channel list's fold button
 local FIND_H = 30       -- the search tab, above the members tab
-local ROW_H, GROUP_H = 20, 16
+-- The channel list's text size comes with the theme (only your own themes change it), and
+-- the rows and headings follow it: see ApplyListSize.
+local LIST_SIZE = 12
+local listSize, ROW_H, GROUP_H = LIST_SIZE, 20, 16
 local SLIDE_TIME = 0.35          -- seconds each way: minimizing, and folding a category
 
 -- ---------------------------------------------------------------------------
@@ -494,14 +497,22 @@ local function Badge(parent)
   anchor:SetSize(BADGE_W, BADGE_H)
   anchor:SetPoint("RIGHT", -5, 0)
   local shape = Soft(parent, "ARTWORK", 0, 6, true)
-  local b = { anchor = anchor, shape = shape, w = BADGE_W }
-  local function place() PlaceSoft(shape, anchor, 0, 0, b.w, BADGE_H) end
+  local b = { anchor = anchor, shape = shape, w = BADGE_W, h = BADGE_H, min = BADGE_W }
+  local function place() PlaceSoft(shape, anchor, 0, 0, b.w, b.h) end
   function b:SetColorTexture(r, g, bl, a) shape:SetColor(r, g, bl, a or 1) end
   function b:Show() place() end
   function b:Hide() HideSoft(shape) end
   function b:IsShown() return shape.on end
+  -- for the list's text size: the pill grows with the number in it
+  function b:Size(size)
+    self.h = BADGE_H + size - LIST_SIZE
+    self.min = BADGE_W + size - LIST_SIZE
+    self.w = self.min
+    anchor:SetSize(self.w, self.h)
+    if shape.on then place() end
+  end
   function b:Fit(fs)
-    local w = max(BADGE_W, floor((fs:GetStringWidth() or 0) + 7.5))
+    local w = max(self.min, floor((fs:GetStringWidth() or 0) + 7.5))
     if w == self.w then return end
     self.w = w
     anchor:SetWidth(w)
@@ -1383,6 +1394,8 @@ local function ChannelTooltip(conv)
     GameTooltip:AddLine("Right-click: invite, " .. mute .. ", close and more", 0.5, 0.5, 0.5)
   elseif ns.GROUP_CHATS[conv.key] then
     GameTooltip:AddLine("Right-click: " .. mute .. " or close", 0.5, 0.5, 0.5)
+  elseif ns.CanLeave(conv.key) then
+    GameTooltip:AddLine("Right-click: " .. mute .. ", leave and more", 0.5, 0.5, 0.5)
   else
     GameTooltip:AddLine("Right-click: " .. mute, 0.5, 0.5, 0.5)
   end
@@ -1442,15 +1455,16 @@ local function GetRow(i)
     GameTooltip:Show()
   end)
   row.cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  row.label = RailFS(row, 12, "dim")
+  row.label = RailFS(row, listSize, "dim")
   row.label:SetPoint("LEFT", 22, 0)
   row.label:SetPoint("RIGHT", -26, 0)
   row.label:SetWordWrap(false)
-  row.tag = RailFS(row, 12, "dim")
+  row.tag = RailFS(row, listSize, "dim")
   row.tag:SetPoint("CENTER", 0, 0)
   row.tag:SetJustifyH("CENTER")
   row.badgeBg = Badge(row)
-  row.badge = RailFS(row, 10, "text", "OUTLINE")
+  row.badgeBg:Size(listSize)
+  row.badge = RailFS(row, listSize - 2, "text", "OUTLINE")
   row.badge:SetPoint("CENTER", row.badgeBg.anchor, "CENTER", 0, 0)
   row.badge:SetJustifyH("CENTER")
   row.dot = row:CreateTexture(nil, "ARTWORK")
@@ -1569,10 +1583,11 @@ local function GetHeader(i)
   b.arrow = b:CreateTexture(nil, "ARTWORK")
   b.arrow:SetTexture("Interface\\AddOns\\Blizzcord\\media\\chevron.tga")
   b.arrow:SetSize(8, 8)
-  b.label = RailFS(b, 9, "faint", "")
+  b.label = RailFS(b, listSize - 3, "faint", "")
   b.label:SetPoint("TOPLEFT", 22, -3)
   b.badgeBg = Badge(b)
-  b.badge = RailFS(b, 10, "text", "OUTLINE")
+  b.badgeBg:Size(listSize)
+  b.badge = RailFS(b, listSize - 2, "text", "OUTLINE")
   b.badge:SetPoint("CENTER", b.badgeBg.anchor, "CENTER", 0, 0)
   b.badge:SetJustifyH("CENTER")
   b.dot = b:CreateTexture(nil, "ARTWORK")
@@ -1623,7 +1638,7 @@ local function FillHeader(b, it)
     end
     return
   end
-  b.arrow:SetPoint("CENTER", b, "TOPLEFT", 12, -8)
+  b.arrow:SetPoint("CENTER", b, "TOPLEFT", 12, -floor(GROUP_H / 2))
   b.label:SetText(it.header:upper())
   b.label:SetTextColor(r, g, bl)
   b.label:Show()
@@ -1772,7 +1787,7 @@ local function FillRow(row, conv)
   -- whisper rows: a green or grey dot after the name (bottom corner when the list is closed)
   local online
   if conv.isWhisper and ns.Presence then online = ns.Presence(conv) end
-  local reserve = online == nil and 26 or 39
+  local reserve = listSize + (online == nil and 14 or 27)      -- room for the count (and the dot)
   row.label:SetPoint("RIGHT", -reserve, 0)
   if online == nil then
     row.presence:Hide()
@@ -1884,7 +1899,7 @@ end
 local function FitRail(convs)      -- every listed channel, folded away or not
   if not W.railWide then return end
   if not W.measure then
-    W.measure = RailFS(W.rail, 12, "dim")
+    W.measure = RailFS(W.rail, listSize, "dim")
     W.measure:Hide()
   end
   local m, widest = W.measure, 0
@@ -1894,7 +1909,8 @@ local function FitRail(convs)      -- every listed channel, folded away or not
     if c.isWhisper then w = w + 13 end          -- room for the online dot
     widest = max(widest, w)
   end
-  local want = W.railUser or max(RAIL_FIT, floor(widest + 0.5) + 51)   -- 22 left, 26 count, 3 spare
+  -- 22 left, the count (26 at the standard size), 3 spare
+  local want = W.railUser or max(RAIL_FIT, floor(widest + 0.5) + 39 + listSize)
   local width = min(want, RailRoom())
   W.railFitW = width                       -- where the list ends up when it is open
   if W.railAnim then return end            -- (it is moving: AnimateRail sets the width)
@@ -1918,8 +1934,33 @@ end
 -- tables it works with are kept and reused rather than made again each time.
 local railItems, itemPool = {}, {}
 
+-- Take up the theme's list text size: fonts and heights of whatever has been made so far
+-- (rows made later are born with it).
+local function ApplyListSize()
+  local size = max(10, min(18, tonumber(ns.Theme().listSize) or LIST_SIZE))
+  if size == listSize then return end
+  listSize, ROW_H, GROUP_H = size, size + 8, size + 4
+  local function font(fs, to, flags) fs:SetFont(DEFAULT_FONT, to, flags or "") end
+  for _, row in pairs(W.rows) do
+    row:SetHeight(ROW_H)
+    row.cb:SetHeight(ROW_H)
+    font(row.label, size)
+    font(row.tag, size)
+    font(row.badge, size - 2, "OUTLINE")
+    row.badgeBg:Size(size)
+  end
+  for _, b in pairs(W.groupLabels) do
+    b:SetHeight(GROUP_H)
+    font(b.label, size - 3)
+    font(b.badge, size - 2, "OUTLINE")
+    b.badgeBg:Size(size)
+  end
+  if W.measure then font(W.measure, size) end
+end
+
 function ns.RefreshRail()
   if not W.rail then return end
+  ApplyListSize()
   local firsts = W.firsts
   if firsts then wipe(firsts) else firsts = {}; W.firsts = firsts end
   for _, c in pairs(ns.convs) do
@@ -2959,6 +3000,7 @@ ns.OnRecord = function(conv, rec)
   if ns.SecondRecord then ns.Safe(ns.SecondRecord, conv, rec) end
   local joined = ns.FeedTake(conv)                -- the first line of a chat the open feed holds
   if joined then ns.RenderAll() end
+  if ns.BarRecord then ns.Safe(ns.BarRecord, conv, rec) end       -- the unread count on a bar addon
   -- your own message, just typed: go where you can see it
   if rec.mine and not (rec.old or rec.from) and ns.sentAt and GetTime() - ns.sentAt < 10 then
     ns.sentAt = nil

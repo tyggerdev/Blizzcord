@@ -87,6 +87,7 @@ local function Make(label, s)
     guild = s.guild,                         -- nil: the game's guild chat color
     mine = s.mine,                           -- nil: your messages stay whisper pink
     corners = s.corners,                     -- nil: the built in rounding
+    listSize = s.listSize,                   -- nil: the channel list's standard text size
     gold = "FFD100", red = "E5484D",
   }
 end
@@ -109,6 +110,7 @@ local function FromTheme(key)
     glow2 = th.wash2,
     alpha = th.bga,
     corners = th.corners,
+    listSize = th.listSize,
   }
 end
 
@@ -328,6 +330,8 @@ local function SetPart(key, value)
   if not Valid(cfg.custom) then return end
   if key == "corners" then
     if (cfg.custom.corners or 12) == value then return end
+  elseif key == "listSize" then
+    if (cfg.custom.listSize or 12) == value then return end
   elseif key ~= "alpha" and Part(cfg.custom, key):lower() == value:lower() then return end
   ns.SetEntry("custom", key, value)
   ApplySoon()
@@ -484,6 +488,7 @@ local function SameColors(a, b)
     if Part(a, part[1]):lower() ~= Part(b, part[1]):lower() then return false end
   end
   return math.abs(a.alpha - b.alpha) < 0.001 and (a.corners or 12) == (b.corners or 12)
+    and (a.listSize or 12) == (b.listSize or 12)
 end
 
 -- "Custom" that is only a copy of a saved theme is not a second theme: drop it from the list.
@@ -554,16 +559,16 @@ local function Build()
 
   box.swatches = {}
   for i, part in ipairs(PARTS) do
-    local key, y = part[1], 70 + (i - 1) * 22
+    local key, y = part[1], 68 + (i - 1) * 20
     local name = FS(box, 12, "text", "")
-    name:SetPoint("TOPLEFT", 12, -(y + 3))
+    name:SetPoint("TOPLEFT", 12, -(y + 2))
     name:SetText(part[2])
     local code = FS(box, 10, "faint", "")
-    code:SetPoint("TOPRIGHT", -60, -(y + 4))
+    code:SetPoint("TOPRIGHT", -60, -(y + 3))
     code:SetJustifyH("RIGHT")
 
     local b = CreateFrame("Button", nil, box)
-    b:SetSize(38, 18)
+    b:SetSize(38, 16)
     b:SetPoint("TOPRIGHT", -12, -y)
     b.ring = ns.Back(b)
     b.fill = ns.Back(b, "ARTWORK", 0, nil, "tab", 2)
@@ -581,20 +586,24 @@ local function Build()
     end)
   end
 
-  box.opacity = kit.Slider(box, 272, "Opacity", 0, 100, 5,
+  box.opacity = kit.Slider(box, 248, "Opacity", 0, 100, 5,
     function() return floor(ns.BgAlpha() * 100 + 0.5) end,
     function(v)
       ns.Set("bgAlpha", -1)
       SetPart("alpha", v / 100)
     end,
     function(v) return floor(v + 0.5) .. "%" end)
-  box.corners = kit.Slider(box, 308, "Rounded corners", 0, 32, 1,
+  box.corners = kit.Slider(box, 281, "Rounded corners", 0, 32, 1,
     function() return cfg.custom.corners or 12 end,
     function(v) SetPart("corners", floor(v + 0.5)) end,
     function(v) v = floor(v + 0.5); return v == 0 and "square" or v == 12 and "standard" or tostring(v) end)
+  box.listSize = kit.Slider(box, 314, "List text size", 10, 18, 1,
+    function() return cfg.custom.listSize or 12 end,
+    function(v) SetPart("listSize", floor(v + 0.5)) end,
+    function(v) v = floor(v + 0.5); return v == 12 and "standard" or (v .. " px") end)
 
   local hint = FS(box, 10, "faint", "")
-  hint:SetPoint("TOPLEFT", 12, -345)
+  hint:SetPoint("TOPLEFT", 12, -347)
   hint:SetWidth(kit.W - 24)
   box.hint = hint
   OnRefresh(function()

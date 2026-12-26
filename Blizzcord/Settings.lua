@@ -1832,6 +1832,244 @@ local ALERT_COLS = {
   { head = "Both", value = "both", tip = "A pop-up and a sound." },
 }
 
+-- ---------------------------------------------------------------------------
+-- "External bar settings", at the foot of Alerts: the entry on a bar addon (Broker.lua),
+-- and the little window that picks what it counts.
+-- ---------------------------------------------------------------------------
+local BAR_HELP = {
+  "Left-click the bar entry: opens your newest unread whisper. With none waiting, it just brings Blizzcord up.",
+  "Left-click a row in its list: opens that chat.",
+  "Right-click a row: Blizzcord's menu for it.",
+}
+
+local function PickBarColor(key, done)
+  local picker = _G.ColorPickerFrame
+  if not picker then return end
+  picker:Hide()
+  local before = cfg[key]
+  local r, g, b = H(before)
+  local function set(hex)
+    if hex:lower() == cfg[key]:lower() then return end     -- opening it is not a choice
+    ns.Set(key, hex)
+    ns.BarChanged()
+    done()
+  end
+  local function live() set(ns.RGB2Hex(picker:GetColorRGB())) end
+  local function cancel() set(before) end
+  picker:SetFrameStrata("FULLSCREEN_DIALOG")
+  if picker.SetupColorPickerAndShow then
+    picker:SetupColorPickerAndShow({ r = r, g = g, b = b, hasOpacity = false, swatchFunc = live, cancelFunc = cancel })
+  else
+    picker.func, picker.cancelFunc, picker.hasOpacity = live, cancel, false
+    picker:SetColorRGB(r, g, b)
+    picker:Show()
+  end
+end
+
+-- { heading, color setting, { { pick, name }, ... } }
+local function BarChoices()
+  local channels = {}
+  for _, c in ipairs(ns.GroupList("Channels", true)) do
+    channels[#channels + 1] = { c.key, c.key == "chx" and "Other channels" or c.label }
+  end
+  return {
+    { "Adds to the whisper number", "barWhisper", { { "whisper", "Whispers" }, { "bnet", "Battle.net" } } },
+    { "Adds to the guild number", "barGuild", { { "guild", "Guild" }, { "officer", "Officers" } } },
+    { "Adds to the channel number", "barChannel", channels },
+    { "Other chats, also in the channel number", nil,
+      { { "party", "Party" }, { "raid", "Raid" }, { "instance", "Instance" }, { "say", "Say" } } },
+  }
+end
+
+local function PaintPicks()
+  local w = S.picks
+  if not (w and w:IsShown()) then return end
+  local th = ns.Theme()
+  local y, used, heads = 38, 0, 0
+  local width = (INNER_W - CHIP_GAP) / 2
+  for _, part in ipairs(BarChoices()) do
+    local choices = part[3]
+    if #choices > 0 then
+      heads = heads + 1
+      local head = w.heads[heads]
+      if not head then
+        head = FS(w, 11, "dim", "")
+        w.heads[heads] = head
+      end
+      head:ClearAllPoints()
+      head:SetPoint("TOPLEFT", 12, -y)
+      head:SetText(part[1])
+      head:SetTextColor(H(part[2] and cfg[part[2]] or th.dim))
+      head:Show()
+      y = y + 16
+      for i, choice in ipairs(choices) do
+        used = used + 1
+        local b = w.chips[used]
+        if not b then
+          b = Chip(w, 1, 0)
+          b:SetScript("OnClick", function(self)
+            ns.SetEntry("barPicks", self.pick, not ns.BarPicked(self.pick))
+            ns.BarChanged()
+            PaintPicks()
+          end)
+          w.chips[used] = b
+        end
+        b.pick = choice[1]
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", 12 + ((i - 1) % 2) * (width + CHIP_GAP), -(y + floor((i - 1) / 2) * CHIP_ROW))
+        b:SetWidth(width)
+        b.fs:SetWidth(width - 18)
+        b.bg.place()                                 -- chips are reused at other widths
+        PaintChip(b, choice[2], ns.BarPicked(choice[1]))
+        b:Show()
+      end
+      y = y + math.ceil(#choices / 2) * CHIP_ROW + 8
+    end
+  end
+  for i = heads + 1, #w.heads do w.heads[i]:Hide() end
+  for i = used + 1, #w.chips do w.chips[i]:Hide() end
+  w.note:ClearAllPoints()
+  w.note:SetPoint("TOPLEFT", 12, -y)
+  w.done:ClearAllPoints()
+  w.done:SetPoint("TOPLEFT", 12 + (INNER_W - 136) / 2, -(y + 46))
+  w:SetHeight(y + 46 + 22 + 12)
+  w.box:Place()
+end
+
+local function BuildPicks()
+  if S.picks then return S.picks end
+  local w = CreateFrame("Frame", "BlizzcordBarPicks", UIParent)
+  S.picks = w
+  w:SetFrameStrata("DIALOG")
+  w:SetFrameLevel(S.panel:GetFrameLevel() + 20)
+  w:SetSize(PANEL_W, 300)
+  w:SetClampedToScreen(true)
+  w:SetMovable(true)
+  w:EnableMouse(true)
+  w:Hide()
+  if _G.UISpecialFrames then tinsert(UISpecialFrames, "BlizzcordBarPicks") end    -- Esc closes it
+
+  w.box = ns.RoundBox(w, "win", "panel", "border")
+  w.box:Wash(0.85)
+  local title = FS(w, 13, "text", "")
+  title:SetPoint("TOPLEFT", 12, -9)
+  title:SetText("What counts on the bar")
+  local drag = CreateFrame("Frame", nil, w)
+  drag:SetPoint("TOPLEFT")
+  drag:SetPoint("TOPRIGHT", -28, 0)
+  drag:SetHeight(28)
+  drag:EnableMouse(true)
+  drag:RegisterForDrag("LeftButton")
+  drag:SetScript("OnDragStart", function() w:StartMoving() end)
+  drag:SetScript("OnDragStop", function() w:StopMovingOrSizing() end)
+  ns.MiniButton(w, "x", 20, 18, function() w:Hide() end, "Close"):SetPoint("TOPRIGHT", -4, -5)
+  local sep = w:CreateTexture(nil, "BORDER")
+  sep:SetPoint("TOPLEFT", 0, -30)
+  sep:SetPoint("TOPRIGHT", 0, -30)
+  sep:SetHeight(1)
+  RegTex(sep, "sep")
+
+  w.heads, w.chips = {}, {}
+  w.note = Hint(w, "Hidden chats never count. A muted chat counts only when someone says your name. Channels you join later start ticked.", 0)
+  w.done = Push(w, 136, "Done", function() w:Hide() end)
+  OnRefresh(PaintPicks)
+  ns.ApplyColors()          -- made after the theme was applied: color its text now
+  return w
+end
+
+local function TogglePicks()
+  local w = BuildPicks()
+  if w:IsShown() then return w:Hide() end
+  -- beside the settings, on the side away from the chat
+  local mine, win = S.panel:GetCenter(), ns.W.win and ns.W.win:GetCenter()
+  w:ClearAllPoints()
+  if mine and win and mine < win then
+    w:SetPoint("TOPRIGHT", S.panel, "TOPLEFT", -8, 0)
+  else
+    w:SetPoint("TOPLEFT", S.panel, "TOPRIGHT", 8, 0)
+  end
+  w:Show()
+  PaintPicks()
+end
+
+local function BarSettings(p, y)
+  -- a file added by an update loads only after the game is restarted, not on /reload
+  if not ns.BarPresent then return end
+  local line = p:CreateTexture(nil, "BORDER")
+  line:SetPoint("TOPLEFT", 12, -y)
+  line:SetSize(INNER_W, 1)
+  RegTex(line, "sep")
+
+  local box = CreateFrame("Frame", nil, p)
+  box:SetPoint("TOPLEFT", 0, -(y + 5))
+  box:SetSize(PANEL_W, 60)
+  Label(box, "External bar settings", 0)
+
+  local controls, swatches = {}, {}
+  local function PaintSwatches()
+    for _, s in ipairs(swatches) do
+      local r, g, b = H(cfg[s.key])
+      s.color:SetColorTexture(r, g, b, 1)
+    end
+  end
+  local step = INNER_W / #ns.BAR_COLORS
+  for i, group in ipairs(ns.BAR_COLORS) do
+    local b = CreateFrame("Button", nil, box)
+    b:SetSize(step, 16)
+    b:SetPoint("TOPLEFT", 12 + (i - 1) * step, -16)
+    local fs = FS(b, 11, "text", "")
+    fs:SetPoint("LEFT")
+    fs:SetText(group[1])
+    local edge = b:CreateTexture(nil, "BORDER")
+    edge:SetSize(28, 14)
+    edge:SetPoint("LEFT", fs, "RIGHT", 6, 0)
+    edge:SetColorTexture(0, 0, 0, 1)
+    b.color = b:CreateTexture(nil, "ARTWORK")
+    b.color:SetPoint("TOPLEFT", edge, "TOPLEFT", 1, -1)
+    b.color:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -1, 1)
+    b.key = group[2]
+    b:SetScript("OnClick", function()
+      PickBarColor(b.key, function() PaintSwatches(); PaintPicks() end)
+    end)
+    swatches[#swatches + 1] = b
+    controls[#controls + 1] = b
+  end
+
+  local width = (INNER_W - 8) / 3
+  local function button(i, text, onClick)
+    local b = Push(box, width, text, onClick)
+    b:SetHeight(20)
+    b:SetPoint("TOPLEFT", 12 + (i - 1) * (width + 4), -36)
+    controls[#controls + 1] = b
+    return b
+  end
+  button(1, "What counts", TogglePicks)
+  local help = button(2, "How it works", function() end)
+  help:HookScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("How it works")
+    for _, text in ipairs(BAR_HELP) do GameTooltip:AddLine(text, 0.8, 0.8, 0.8, true) end
+    GameTooltip:Show()
+  end)
+  help:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  button(3, "Reset colors", function()
+    for _, group in ipairs(ns.BAR_COLORS) do ns.Set(group[2], ns.DEFAULTS[group[2]]) end
+    ns.BarChanged()
+    PaintSwatches()
+    PaintPicks()
+  end)
+
+  local note = Hint(p, "Needs a bar addon, such as Titan Panel.", y + 62)
+  OnRefresh(function()
+    local present = ns.BarPresent()
+    box:SetAlpha(present and 1 or 0.35)          -- greyed out with nothing to show it on
+    for _, c in ipairs(controls) do c:EnableMouse(present) end
+    note:SetShown(not present)
+    if not present and S.picks then S.picks:Hide() end
+    PaintSwatches()
+  end)
+end
+
 function PAGES.alerts(p)
   Label(p, "Tell me about", 6)
   local y = 22
@@ -1909,6 +2147,8 @@ function PAGES.alerts(p)
   Buttons(p, y + 15, { { "Move pop-ups", "move" }, { "Back on the chat", "back" } }, function(v)
     if v == "move" then ns.MovePopups() else ns.ResetPopups() end
   end)
+
+  BarSettings(p, y + 40)
 end
 -- ---------------------------------------------------------------------------
 -- Panel
@@ -1917,6 +2157,7 @@ local function ShowTab(id)
   if not S.pages[id] then id = "look" end
   CloseMenu()
   if S.editor then S.editor:Hide() end
+  if S.picks and id ~= "alerts" then S.picks:Hide() end
   if S.FeedsHome then S.FeedsHome() end
   S.sure = nil
   ns.Set("settingsTab", id)
@@ -2128,6 +2369,7 @@ local function Build()
     S.held = nil
     CloseMenu()
     if S.preview then S.preview:Hide() end
+    if S.picks then S.picks:Hide() end
     ns.SettingsGone()                              -- Esc
   end)
 
@@ -2262,10 +2504,16 @@ function ns.SettingsLeft()
   S.held = nil
   CloseMenu()
   if S.preview then S.preview:Hide() end
+  if S.picks then S.picks:Hide() end
 end
 
 function ns.CloseSettings()
   if S.built and S.panel:IsShown() then S.panel:Hide() end
+end
+
+-- A channel you left is no longer a pick in the feed being edited.
+function ns.DropDraftKey(key)
+  if S.draft and S.draft.keys then S.draft.keys[key] = nil end
 end
 
 -- Open the editor on one of your feeds (nil: a new one).

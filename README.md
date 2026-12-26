@@ -79,26 +79,32 @@ captures from the game, so fonts and spacing can differ slightly.*
   colors through the window background, with a preview when you point at one. A **Match EllesmereUI** theme is
   listed when EllesmereUI is installed.
 - **Your own theme:** pick the background, title bar, accent, text, guild text, your own messages, border and glow colors, the
-  opacity and how rounded the corners are. Save as many as you like. Any single chat can also have a color of
-  its own.
+  opacity, how rounded the corners are and the size of the channel list's text. Save as many as you like. Any
+  single chat can also have a color of its own.
 - **Your window:** font and text size, background opacity, window scale, a lock icon in the title bar, and a
   minimize that slides down to the title bar and input line.
 - **Second window** (optional): put it anywhere, choose which chats it shows and give it a name. You type in
-  the main window.- **Idle** (its own settings tab): when you stop using the window it can fade completely, fold the channel
+  the main window.
+- **Idle** (its own settings tab): when you stop using the window it can fade completely, fold the channel
   list, or minimize like instance mode, after anything from 2 seconds to 5 minutes. Whispers, guild chat
   and your name bring it back, or pick any channel or feed. A switch in the title bar turns it
   off and on. Instance mode keeps priority inside instances.
 - **Side panels** (search, recent speakers and settings) slide out from tabs beside the window, towards the
-  middle of the screen. Choose Right or Left in Settings > Window if you prefer.- **Alerts:** optional pop-ups and sounds for whispers, your name, your own alert words and raid
+  middle of the screen. Choose Right or Left in Settings > Window if you prefer.
+- **Alerts:** optional pop-ups and sounds for whispers, your name, your own alert words and raid
   warnings, with quiet options for combat and instances. Alerts held back while you were busy are shown
   afterwards if you did not see the messages. Put the pop-ups wherever you like.
+- **Unread count on a bar addon:** with Titan Panel, EllesmereUI's data bars or another LibDataBroker display, add
+  the Blizzcord entry to your bar to see `Unread: whispers | guild | channels`. Mouse over it for the list, click a
+  row to open that chat, and pick colors and what counts under Settings > Alerts.
 - **Your own feeds:** name them and pick any mix of chats, channels and ready-made feeds, then switch between
   them like channels. Whispers and Battle.net messages can go in a feed too, and still keep their own chats.
   You can type while reading one: the input line says where the message goes, and if the
   view doesn't show that chat, Blizzcord jumps to one that does.
 - **Ready-made feeds:** Loot & rewards, System, Mentions, Watch (your alert words, from public chat), Boss &
   warnings, Quests, Loot rolls and Auction house. Show the ones you want, and choose where NPC chatter, XP,
-  achievements, notices and addon messages go, or hide them.- **Up / Down** in the input line bring back your messages (with their channel) and `/` commands.
+  achievements, notices and addon messages go, or hide them.
+- **Up / Down** in the input line bring back your messages (with their channel) and `/` commands.
   Protected commands such as `/cast` and `/target` can only be recalled with the game's own **Alt+Up**.
 - **Copy chat** to the clipboard, and a members / recent speakers drawer: click a name to whisper them.
 - **Chat menu:** the speech bubble in the title bar holds the slash commands, emotes, voice emotes and languages.
@@ -108,7 +114,7 @@ captures from the game, so fonts and spacing can differ slightly.*
   middle-click close, the typing cursor and sample chat.
 - **Right-click a name** in the drawer or on a whisper conversation to invite to your group or guild, add
   as a friend, ignore, look them up or copy the name. Right-clicking a name in the messages opens the
-  game's own menu, with **Invite to guild** added. Right-click a channel to mute it, or party and raid
+  game's own menu, with **Invite to guild** added. Right-click a channel to mute or leave it, or party and raid
   chat to close them. Hover a whisper, party, raid or instance chat to get an x, or turn
   on middle-click close in the Developer window.
 - **Activity panel** (optional): switch it on in the Window settings, pick what it shows (loot, system,

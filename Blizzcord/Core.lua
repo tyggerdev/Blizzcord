@@ -5,7 +5,7 @@
 local _, ns = ...
 _G.Blizzcord = ns
 
-ns.VERSION = "1.8.3"
+ns.VERSION = "1.8.7"
 ns.issecret = _G.issecretvalue or function() return false end
 
 ns.DEFAULTS = {
@@ -98,6 +98,10 @@ ns.DEFAULTS = {
   quietCombat  = false,       -- no pop-ups or sounds while fighting
   quietInstance = false,      -- ... or inside dungeons and raids
   settingsTab  = "look",
+  barWhisper   = "ff80ff",    -- the entry on a bar addon (Broker.lua): the color of each number
+  barGuild     = "40ff40",
+  barChannel   = "ffffff",
+  barPicks     = {},          -- what counts there: [pick] = true / false; unset = Broker.lua's choice
 }
 
 local cfg = setmetatable({}, { __index = ns.DEFAULTS })

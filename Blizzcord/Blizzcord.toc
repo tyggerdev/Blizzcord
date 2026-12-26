@@ -1,11 +1,15 @@
 ## Interface: 16001, 120107, 50504, 20506, 11509
 ## Title: |cff7aa2ffBlizzcord|r
 ## Notes: A Discord-style chat window: channel list, grouped messages, class icons, toasts, themes. Blizzard's chat frames keep running hidden underneath.
-## Version: 1.8.3
+## Version: 1.8.7
 ## IconTexture: Interface\AddOns\Blizzcord\media\icon.tga
 ## SavedVariables: BlizzcordDB
 ## SavedVariablesPerCharacter: BlizzcordHistory
 ## OptionalDeps: EllesmereUI, EllesmereUIChat
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 
 Core.lua
 Themes.lua
@@ -22,6 +26,7 @@ ChatMenu.lua
 TopDrawer.lua
 SecondWindow.lua
 Alerts.lua
+Broker.lua
 Recall.lua
 Copy.lua
 Caret.lua

@@ -175,6 +175,7 @@ function ns.NameActions(person)
       add("Reset color", function() ns.SetChatColor(person.conv, nil) end)
     end
     if ns.CanClose(person.conv) then add("Close chat", function() ns.CloseConv(person.conv) end) end
+    if ns.CanLeave(person.conv) then add("Leave channel", function() ns.LeaveChannel(person.conv) end) end
   end
   return list
 end
