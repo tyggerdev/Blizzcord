@@ -1,7 +1,8 @@
 -- Blizzcord / Menu
 -- Right-click on a name. In the names drawer and on whisper conversations this is
 -- Blizzcord's own menu, built with the game's menu system. Names in the messages
--- keep the game's menu; "Invite to guild" is added to it. Every other row in the
+-- keep the game's menu; "Invite to guild" is added to it, and ours stands in when the
+-- game's doesn't come up. Every other row in the
 -- channel list gets the same menu with "Mute" and "Chat color..." (and "Close chat"
 -- where it can close).
 --
@@ -221,24 +222,53 @@ local function PersonFromLink(link)
     local tag = info and Text(info.battleTag)
     return tag and { battleNet = true, battleTag = tag }
   end
-  local name = link:match("^player:([^:]+)")
+  local name = link:match("^player:([^:]+)") or link:match("^playerCommunity:([^:]+)")
   if not name then return nil end
   if ns.IS_FOREVER then name = ShownName(link) or name end
   return { who = name }
 end
 
 local pending      -- whose menu the game is opening right now, at our request
+local built        -- and whether it got as far as building it
 
--- `open` shows the game's menu for the link; our entry is only added to that one.
+-- Is a menu of any kind on screen? nil when the game can't tell us.
+local function MenuShowing()
+  local old = _G.DropDownList1
+  if old and old:IsShown() then return true end
+  local mgr = _G.Menu and Menu.GetManager and Menu.GetManager()
+  if mgr and mgr.IsAnyMenuOpen then return mgr:IsAnyMenuOpen() and true or false end
+  return nil
+end
+
+-- Ours, in place of a menu from the game that never came.
+local function OpenInstead(link, person)
+  if person.battleNet then
+    person.label = ShownName(link) or person.battleTag:match("^[^#]+")
+  end
+  ns.OpenNameMenu(UIParent, person)
+end
+
+-- `open` shows the game's menu for the link and returns what pcall did. Our entry is only
+-- added to that menu. When none comes up (an error, or another addon in the way), ours does.
 function ns.ChatNameMenu(link, button, open)
+  pending, built = nil, false
+  if button ~= "RightButton" then open() return end
+  ns.Safe(function() pending = PersonFromLink(link) end)
+  local person = pending
+  local ran, err = open()
   pending = nil
-  if button == "RightButton" then ns.Safe(function() pending = PersonFromLink(link) end) end
-  open()
-  pending = nil
+  -- a modified click does something else in the game (link the name, look them up)
+  if not person or (_G.IsModifiedClick and IsModifiedClick()) then return end
+  local told, showing = pcall(MenuShowing)
+  if not told then showing = nil end
+  if showing or (ran and (built or showing == nil)) then return end
+  ns.menuError = ran and "the game opened no menu" or tostring(err)
+  ns.Safe(OpenInstead, link, person)
 end
 
 local function AddGuildInvite(_, root)
   if not pending then return end
+  built = true
   local name = pending.who
   if pending.battleNet then name = BNetCharacter(BNetGame(pending.battleTag)) end
   if not name or Same(name, ns.myName) or not CanGuildInvite() or InMyGuild(name) then return end

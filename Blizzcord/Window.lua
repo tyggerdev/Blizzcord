@@ -1273,7 +1273,8 @@ local function LinkClick(link, text, button)
   end
   local cf = _G.SELECTED_CHAT_FRAME or _G.DEFAULT_CHAT_FRAME
   local function open()
-    if _G.SetItemRef then pcall(_G.SetItemRef, link, text, button, cf) end
+    if not _G.SetItemRef then return false, "no SetItemRef" end
+    return pcall(_G.SetItemRef, link, text, button, cf)
   end
   if ns.ChatNameMenu then ns.ChatNameMenu(link, button, open) else open() end
 end
@@ -3167,6 +3168,28 @@ do
     eb:SetTextInsets(HEAD_X + w + extra + 3, r, t, b)
   end
 end
+-- Where an input box sits, typed in or not: in the window's own strata, just above the input
+-- line, so a window that covers the input line covers the box too and gets its clicks.
+-- The game marks the box "top level", as it does the spellbook and mail. Such a frame is not
+-- ordered by level against our window in the same way, so the box drew over a spellbook that
+-- covered it whatever its level. The mark is taken off.
+function ns.RestEditBox(eb)
+  if not (W.comp and eb.SetFrameStrata) then return end
+  if eb.IsToplevel and eb:IsToplevel() then eb:SetToplevel(false) end
+  local level = W.comp:GetFrameLevel() + 2
+  if eb:GetFrameStrata() ~= "MEDIUM" then eb:SetFrameStrata("MEDIUM") end
+  if eb:GetFrameLevel() ~= level then eb:SetFrameLevel(level) end
+end
+
+-- The game lifts a box above everything each time it opens it. This puts it back, and runs
+-- every frame so the box is not seen over a window first.
+function ns.KeepEditBoxesDown()
+  for i = 1, WindowCount() do
+    local eb = _G["ChatFrame" .. i .. "EditBox"]
+    if eb and eb:IsShown() then pcall(ns.RestEditBox, eb) end
+  end
+end
+
 function ns.SeatEditBoxes()
   for i = 1, WindowCount() do
     local eb = _G["ChatFrame" .. i .. "EditBox"]
@@ -3199,7 +3222,7 @@ function ns.SetupEditBoxes()
     if eb then
       pcall(function()
         SeatEditBox(eb)
-        eb:SetFrameStrata("HIGH")
+        ns.RestEditBox(eb)
         for _, part in ipairs(EB_PARTS) do
           local t = _G[name .. part]
           if t then t:SetAlpha(0) end
@@ -3254,8 +3277,8 @@ local function ActiveEditBox()
 end
 
 -- Is one of Blizzard's input boxes being typed in, or sitting on our input line waiting?
--- A waiting one (the IM chat style) is kept above the window, so clicking it is handled
--- by the game itself: the game drops it behind us each time you finish typing.
+-- A waiting one (the IM chat style) sits just above the input line (see ns.RestEditBox), so
+-- clicking it is handled by the game itself.
 local function InputState()
   local typing, waiting, hasText = false, false, false
   for i = 1, WindowCount() do
@@ -3267,7 +3290,6 @@ local function InputState()
         typing = true
       else
         waiting = true
-        if eb.GetFrameStrata and eb:GetFrameStrata() ~= "HIGH" then eb:SetFrameStrata("HIGH") end
       end
     end
   end
@@ -3791,6 +3813,7 @@ local function Tick(self, dt)
   ns.Safe(PlaceRules)
 
   ns.Safe(PlaceLook)
+  ns.Safe(ns.KeepEditBoxesDown)
   W.acc = (W.acc or 0) + dt
   if W.acc < 0.1 then return end
   local d = W.acc
