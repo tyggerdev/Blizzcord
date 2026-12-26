@@ -577,6 +577,7 @@ local function Slash(msg)
     for _ in pairs(ns.convs) do n = n + 1 end
     ns.Print(format("conversations: %d, secret-line lockdown API present: %s", n, tostring(_G.issecretvalue ~= nil)))
     if ns.lastError then ns.Print("last error: " .. tostring(ns.lastError)) end
+    if ns.menuError then ns.Print("game's name menu failed, ours was used: " .. ns.menuError) end
   else
     for _, line in ipairs(HELP) do print("  " .. line) end
   end

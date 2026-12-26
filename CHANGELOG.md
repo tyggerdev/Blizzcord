@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.3
+- Fixed: a "Duplicate File Load Detected" warning at login.
+- Fixed: right-clicking a name in a message did nothing for some players when the game's menu failed. Blizzcord's own
+  menu now opens instead, and `/bc debug` shows why.
+- Fixed: windows placed over the typing line were drawn under it and lost their clicks to it. They now cover it.
+
 ## 1.8.0
 - New: a chat menu. The speech bubble in the title bar opens the slash commands (under "Chat"), emotes, voice emotes
   and languages.
