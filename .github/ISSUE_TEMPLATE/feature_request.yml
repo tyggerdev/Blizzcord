@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest something you'd like Blizzcord to do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome! Blizzcord doesn't accept code contributions, so please describe what you'd like instead of sending code.
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: Describe what Blizzcord should do.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+      description: When would you use it, and what do you do now instead?
+    validations:
+      required: true

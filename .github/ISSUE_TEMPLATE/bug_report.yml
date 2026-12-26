@@ -1,0 +1,36 @@
+name: Bug report
+description: Tell us about something that isn't working
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What went wrong, and what did you expect instead? Paste the text of any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      description: The steps that make it happen.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: blizzcord
+    attributes:
+      label: Blizzcord version
+      placeholder: for example 1.8.3
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game version
+      placeholder: for example WoW Forever or Retail
+    validations:
+      required: true
